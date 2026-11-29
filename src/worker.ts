@@ -2724,14 +2724,54 @@ export default {
   ): Promise<Response> {
     const url = new URL(request.url);
 
-    // Canonical redirect: www.cic-cloud.com -> https://cic-cloud.com (ensures single fresh version & unified session)
-    if (url.hostname === "www.cic-cloud.com") {
+    // Canonical domain & HTTPS unification -> ALWAYS https://cic-cloud.com
+    // 1) Special case: if an old visitor has a cached Service Worker registered on www.cic-cloud.com or workers.dev,
+    //    serve a self-unregistering cleanup SW for /sw-push.js so browsers cleanly drop the old origin SW and redirect!
+    const isNonCanonicalHost =
+      url.hostname === "www.cic-cloud.com" ||
+      url.hostname.endsWith(".workers.dev");
+    const isInsecureHttp =
+      url.protocol === "http:" &&
+      (url.hostname === "cic-cloud.com" || url.hostname === "www.cic-cloud.com");
+
+    if (isNonCanonicalHost && url.pathname === "/sw-push.js") {
+      const cleanupSw = `
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => {
+  event.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    } catch {}
+    await self.registration.unregister().catch(() => {});
+    const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const c of clients) {
+      try {
+        const u = new URL(c.url);
+        c.navigate("https://cic-cloud.com" + u.pathname + u.search + u.hash);
+      } catch {}
+    }
+  })());
+});
+`;
+      return new Response(cleanupSw, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/javascript; charset=utf-8",
+          "Cache-Control": "no-cache, no-store, must-revalidate",
+          "Service-Worker-Allowed": "/",
+        },
+      });
+    }
+
+    if (isNonCanonicalHost || isInsecureHttp) {
       const target = `https://cic-cloud.com${url.pathname}${url.search}`;
       return new Response(null, {
         status: 301,
         headers: {
           Location: target,
-          "Cache-Control": "no-store",
+          "Cache-Control": "public, max-age=3600",
+          "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
         },
       });
     }

@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import MaterialCard from "@/components/MaterialCard";
 import { LogOut, Plus, Bell, Link2, Upload, Trash2, BookPlus, Users, Layers, FolderUp, Sparkles, KeyRound, Cloud, Copy, Loader2, CheckCircle2, AlertCircle, X } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
@@ -22,6 +21,7 @@ import { ScheduleManager } from "@/components/admin/ScheduleManager";
 import { AiProvidersManagerModal } from "@/components/admin/AiProvidersManagerModal";
 import { CloudinaryManagerModal } from "@/components/admin/CloudinaryManagerModal";
 import MoodleSyncManager from "@/components/admin/MoodleSyncManager";
+import AdminMaterialsExplorer from "@/components/admin/AdminMaterialsExplorer";
 import AuditLog from "./AuditLog";
 import { ShieldAlert, Megaphone, Calendar, RefreshCw } from "lucide-react";
 import { yearLabel } from "@/lib/year-context";
@@ -32,60 +32,6 @@ import {
   parseCloudinaryVideo,
   type CloudinaryConfigStatus,
 } from "@/lib/cloudinary";
-import {
-  DndContext,
-  closestCenter,
-  PointerSensor,
-  KeyboardSensor,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import {
-  arrayMove,
-  SortableContext,
-  sortableKeyboardCoordinates,
-  useSortable,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
-
-// ─── Sortable wrapper for admin MaterialCard ───
-function SortableAdminMaterialCard({
-  material, index, canDelete, canEdit, isStrictAddOnly,
-  handleArchive, handleDelete, loadData, categories, courses,
-}: {
-  material: Material; index: number;
-  canDelete: boolean; canEdit: boolean; isStrictAddOnly: boolean;
-  handleArchive: (id: string) => void; handleDelete: (id: string) => void;
-  loadData: () => void; categories: MaterialCategory[]; courses: Course[];
-}) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: material.id });
-  const style: React.CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.5 : undefined,
-    zIndex: isDragging ? 50 : undefined,
-    position: "relative" as const,
-  };
-  return (
-    <div ref={setNodeRef}>
-      <MaterialCard
-        material={material} index={index} isAdmin
-        showDelete={canDelete}
-        showEdit={canEdit}
-        onArchive={canDelete ? handleArchive : undefined}
-        onDelete={canDelete ? handleDelete : undefined}
-        onUpdate={loadData}
-        categories={categories}
-        courses={courses}
-        dragHandleListeners={listeners}
-        dragHandleAttributes={attributes}
-        style={style}
-      />
-    </div>
-  );
-}
 
 const AdminDashboard = () => {
   const navigate = useNavigate();
@@ -295,14 +241,7 @@ const AdminDashboard = () => {
   const [linkTitle, setLinkTitle] = useState("");
   const [linkTitleAr, setLinkTitleAr] = useState("");
   const [linkUrl, setLinkUrl] = useState("");
-
-  const [showArchived, setShowArchived] = useState(false);
-  const [materialCourseFilter, setMaterialCourseFilter] = useState<string>("all");
-  const filterCourse = courses.find(c => c.id === materialCourseFilter);
-  const filterCourseDeptId = filterCourse?.department_id ?? null;
-  const filterCourseYear = filterCourse?.academic_year ?? null;
-  const filterCategories = materialCourseFilter === "all" ? categories : categoriesForDepartment(categories, filterCourseDeptId, filterCourseYear);
-  const [materialCategoryFilter, setMaterialCategoryFilter] = useState<string>("all");
+  const [showUploadPanel, setShowUploadPanel] = useState(true);
 
   useEffect(() => {
     if (!user.role) {
@@ -335,15 +274,12 @@ const AdminDashboard = () => {
            (yearFilter === "all" || (c.academic_year || "1") === yearFilter);
   });
 
-  // Reset courseId or materialCourseFilter if current filteredCourses no longer contains it
+  // Reset courseId if current filteredCourses no longer contains it
   useEffect(() => {
     if (courseId && !filteredCourses.some(c => c.id === courseId)) {
       setCourseId("");
     }
-    if (materialCourseFilter !== "all" && !filteredCourses.some(c => c.id === materialCourseFilter)) {
-      setMaterialCourseFilter("all");
-    }
-  }, [semesterFilter, yearFilter, deptFilter, filteredCourses, courseId, materialCourseFilter]);
+  }, [semesterFilter, yearFilter, deptFilter, filteredCourses, courseId]);
 
   const cloudinaryReady = Boolean(cloudinaryConfig?.configured && cloudinaryConfig?.enabled);
   const videoUrlValidation = videoUrl.trim()
@@ -733,6 +669,17 @@ const AdminDashboard = () => {
     }).catch(() => {});
   };
 
+  const handleUnarchive = async (id: string) => {
+    const mat = materials.find(m => m.id === id);
+    await db.unarchiveMaterial(id);
+    await loadData();
+    toast.success(lang === "ar" ? "تم استعادة المادة من الأرشيف ✅" : "Material restored from archive ✅");
+    db.addAuditLog(`إلغاء أرشفة مادة: ${mat?.title || id}`, ``, {
+      action_type: "restore",
+      related_material_id: id,
+    }).catch(() => {});
+  };
+
   const handleDelete = async (id: string) => {
     const mat = materials.find(m => m.id === id);
     // Build snapshot before soft-deleting
@@ -747,19 +694,15 @@ const AdminDashboard = () => {
     }).catch(() => {});
   };
 
-  const handleRestore = async (materialId: string) => {
-    try {
-      await db.restoreMaterial(materialId);
-      await loadData();
-      toast.success(lang === "ar" ? "تم استعادة المادة بنجاح ✅" : "Material restored successfully ✅");
-      db.addAuditLog(`استعادة مادة`, `ID: ${materialId}`, {
-        action_type: "restore",
-        related_material_id: materialId,
-      }).catch(() => {});
-    } catch {
-      toast.error(lang === "ar" ? "فشل استعادة المادة" : "Failed to restore material");
-    }
-  };
+  const handleQuickUploadForCourse = useCallback((targetCourseId: string, targetCategoryId?: string) => {
+    setCourseId(targetCourseId);
+    if (targetCategoryId) setCategoryId(targetCategoryId);
+    setShowUploadPanel(true);
+    setTimeout(() => {
+      document.getElementById("admin-upload-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      (document.getElementById("admin-upload-title") as HTMLInputElement | null)?.focus();
+    }, 60);
+  }, []);
 
   const handleRemoveLink = async (id: string) => {
     const link = links.find(l => l.id === id);
@@ -773,66 +716,9 @@ const AdminDashboard = () => {
 
   const handleLogout = () => { auth.logout(); navigate("/"); toast.success(t("admin.loggedOut")); };
 
-  const validCourseIds = new Set(filteredCourses.map(c => c.id));
-
-  const filtered = materials
-    .filter(m => showArchived ? m.archived : !m.archived)
-    .filter(m => materialCourseFilter === "all" ? true : m.course_id === materialCourseFilter)
-    .filter(m => materialCategoryFilter === "all" ? true : m.category_id === materialCategoryFilter)
-    .filter(m => validCourseIds.has(m.course_id));
-
-  // ─── DnD reordering for admin materials ───
-  const canReorder = materialCourseFilter !== "all" && materialCategoryFilter !== "all";
-
-  const [orderedFiltered, setOrderedFiltered] = useState<Material[]>([]);
-  const [isSavingOrder, setIsSavingOrder] = useState(false);
-
-  // Sync local order state when query data or filters change
-  useEffect(() => {
-    setOrderedFiltered(filtered);
-  }, [materials, materialCourseFilter, materialCategoryFilter, showArchived, yearFilter, deptFilter, semesterFilter, courses]);
-
-  const dndSensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
-  );
-
-  const handleReorderDragEnd = useCallback(async (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
-
-    const oldIndex = orderedFiltered.findIndex(m => m.id === active.id);
-    const newIndex = orderedFiltered.findIndex(m => m.id === over.id);
-    if (oldIndex === -1 || newIndex === -1) return;
-
-    const reordered = arrayMove(orderedFiltered, oldIndex, newIndex);
-    const previousOrder = [...orderedFiltered];
-
-    setOrderedFiltered(reordered);
-
-    setIsSavingOrder(true);
-    const toastId = "reorder-save";
-    toast.loading(lang === "ar" ? "جاري حفظ الترتيب..." : "Saving order...", { id: toastId });
-
-    try {
-      await db.reorderMaterials(reordered.map(m => m.id));
-      toast.success(lang === "ar" ? "تم حفظ الترتيب ✅" : "Order saved ✅", { id: toastId });
-      await loadData();
-    } catch (err) {
-      console.error("Reorder failed:", err);
-      setOrderedFiltered(previousOrder);
-      toast.error(lang === "ar" ? "فشل حفظ الترتيب" : "Failed to save order", { id: toastId });
-    } finally {
-      setIsSavingOrder(false);
-    }
-  }, [orderedFiltered, lang, loadData]);
-
-  // Use orderedFiltered for rendering
-  const displayMaterials = orderedFiltered;
-
   return (
     <div className="min-h-screen pt-24 pb-12 px-4">
-      <div className="container mx-auto max-w-5xl">
+      <div className="container mx-auto max-w-7xl">
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="flex items-center justify-between mb-8">
           <div>
             <h1 className="text-3xl font-display font-bold">{t("admin.dashboard")}</h1>
@@ -952,7 +838,7 @@ const AdminDashboard = () => {
           )}
         </div>
 
-        <div className="flex gap-1 mb-8 bg-secondary/50 rounded-xl p-1 max-w-3xl overflow-x-auto">
+        <div className="flex gap-1 mb-8 bg-secondary/50 rounded-xl p-1 overflow-x-auto">
           {sections.map(tab => (
             <button key={tab.key} onClick={() => setActiveSection(tab.key)}
               className={`flex-1 py-2 px-3 rounded-lg text-sm font-medium transition-all flex items-center justify-center gap-1 whitespace-nowrap ${
@@ -964,15 +850,15 @@ const AdminDashboard = () => {
         </div>
 
         {activeSection === "materials" && (
-          <div className="grid lg:grid-cols-3 gap-8">
-            {canAddMaterials && (
-              <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="lg:col-span-1">
+          <div className="grid lg:grid-cols-12 gap-6 items-start">
+            {canAddMaterials && showUploadPanel && (
+              <motion.div id="admin-upload-card" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="lg:col-span-4">
                 <div className="glass-card rounded-2xl p-5 sticky top-20 max-h-[calc(100vh-5.5rem)] overflow-y-auto overscroll-contain">
                   <h2 className="font-display font-semibold text-lg mb-4 flex items-center gap-2">
                     <Plus className="w-5 h-5 text-primary" /> {t("admin.uploadMaterial")}
                   </h2>
                   <form onSubmit={handleUpload} className="space-y-3">
-                    <Input placeholder={t("admin.title")} value={title} onChange={e => setTitle(e.target.value)} className="bg-secondary/50" />
+                    <Input id="admin-upload-title" placeholder={t("admin.title")} value={title} onChange={e => setTitle(e.target.value)} className="bg-secondary/50" />
                     <Select value={courseId} onValueChange={setCourseId}>
                       <SelectTrigger className="bg-secondary/50"><SelectValue placeholder={t("admin.selectCourse")} /></SelectTrigger>
                       <SelectContent>
@@ -1333,82 +1219,28 @@ const AdminDashboard = () => {
               </motion.div>
             )}
 
-            <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} className={canAddMaterials ? "lg:col-span-2" : "lg:col-span-3"}>
-              <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-                <h2 className="font-display font-semibold text-lg">{t("admin.allMaterials")}</h2>
-                <div className="flex items-center gap-3 flex-wrap">
-                  <Select value={materialCourseFilter} onValueChange={setMaterialCourseFilter}>
-                    <SelectTrigger className="w-40 h-8 text-xs bg-secondary/50">
-                      <SelectValue placeholder={t("admin.selectCourse")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">{lang === "ar" ? "كل المقررات" : "All Courses"}</SelectItem>
-                      {filteredCourses.map(c => {
-                        const cDept = departments.find(d => d.id === c.department_id);
-                        const cDeptName = cDept ? (lang === "ar" ? cDept.name_ar : cDept.name_en) : "";
-                        const semLabel = (c.semester || "2") === "1" ? (lang === "ar" ? "[فصل 1]" : "[S1]") : (lang === "ar" ? "[فصل 2]" : "[S2]");
-                        return (
-                          <SelectItem key={c.id} value={c.id}>
-                            {c.code ? `[${c.code}] ` : ""}{translateCourseName(c.name, lang)} {semLabel} {cDeptName ? `(${cDeptName})` : ""}
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectContent>
-                  </Select>
-                  <Select value={materialCategoryFilter} onValueChange={setMaterialCategoryFilter}>
-                    <SelectTrigger className="w-36 h-8 text-xs bg-secondary/50">
-                      <SelectValue placeholder={lang === "ar" ? "النوع" : "Type"} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">{lang === "ar" ? "كل الأنواع" : "All Types"}</SelectItem>
-                      {filterCategories.map(cat => (
-                        <SelectItem key={cat.id} value={cat.id}>{lang === "ar" ? cat.name_ar : cat.name_en}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <button onClick={() => setShowArchived(!showArchived)} className="text-xs text-muted-foreground hover:text-foreground whitespace-nowrap">
-                    {showArchived ? t("admin.showActive") : t("admin.showArchived")}
-                  </button>
-                </div>
-              </div>
-              <div className="space-y-3">
-                {displayMaterials.length === 0 ? (
-                  <p className="text-center py-12 text-muted-foreground">{t("admin.noMaterials")}</p>
-                ) : canReorder ? (
-                  /* DnD-enabled list when both course+category are filtered */
-                  <DndContext sensors={dndSensors} collisionDetection={closestCenter} onDragEnd={handleReorderDragEnd}>
-                    <SortableContext items={displayMaterials.map(m => m.id)} strategy={verticalListSortingStrategy}>
-                      <div className="space-y-3">
-                        {displayMaterials.map((m, i) => (
-                          <SortableAdminMaterialCard
-                            key={m.id} material={m} index={i}
-                            canDelete={canDelete} canEdit={canEdit && (!isStrictAddOnly || canEditMaterials)} isStrictAddOnly={isStrictAddOnly}
-                            handleArchive={handleArchive} handleDelete={handleDelete}
-                            loadData={loadData} categories={categories} courses={courses}
-                          />
-                        ))}
-                      </div>
-                    </SortableContext>
-                  </DndContext>
-                ) : (
-                  displayMaterials.map((m, i) => (
-                    <MaterialCard key={m.id} material={m} index={i} isAdmin
-                      showDelete={canDelete}
-                      showEdit={canEdit && (!isStrictAddOnly || canEditMaterials)}
-                      onArchive={canDelete ? handleArchive : undefined}
-                      onDelete={canDelete ? handleDelete : undefined}
-                      onUpdate={loadData}
-                      categories={categories}
-                      courses={courses}
-                    />
-                  ))
-                )}
-              </div>
-              {!canReorder && displayMaterials.length > 0 && (
-                <p className="text-[11px] text-muted-foreground mt-3 text-center">
-                  {lang === "ar" ? "💡 لتفعيل إعادة الترتيب بالسحب، اختر مقرر وقسم معين من الفلاتر أعلاه" : "💡 To enable drag reordering, filter by a specific course and category above"}
-                </p>
-              )}
+            <motion.div
+              initial={{ opacity: 0, x: -20 }}
+              animate={{ opacity: 1, x: 0 }}
+              className={canAddMaterials && showUploadPanel ? "lg:col-span-8" : "lg:col-span-12"}
+            >
+              <AdminMaterialsExplorer
+                materials={materials}
+                courses={filteredCourses}
+                departments={departments}
+                categories={categories}
+                canAddMaterials={canAddMaterials}
+                canEdit={canEdit && (!isStrictAddOnly || canEditMaterials)}
+                canDelete={canDelete}
+                isStrictAddOnly={isStrictAddOnly}
+                showUploadPanel={showUploadPanel}
+                onToggleUploadPanel={() => setShowUploadPanel((v) => !v)}
+                onQuickUploadForCourse={handleQuickUploadForCourse}
+                onArchive={handleArchive}
+                onUnarchive={handleUnarchive}
+                onDelete={handleDelete}
+                onUpdate={loadData}
+              />
             </motion.div>
           </div>
         )}

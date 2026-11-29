@@ -4,6 +4,25 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0d1117" />
+    <link rel="canonical" href="https://cic-cloud.com/" />
+    <!-- Unify all aliases (www, http, lovable, workers.dev, vercel, pages.dev) onto https://cic-cloud.com before render -->
+    <script>
+      (function () {
+        var h = location.hostname;
+        var isLocal = h === "localhost" || h === "127.0.0.1" || h.endsWith(".local");
+        if (isLocal) return;
+        var shouldRedirect =
+          h === "www.cic-cloud.com" ||
+          h === "cic-cloud.lovable.app" ||
+          h === "cic-cloud.vercel.app" ||
+          h === "cic-cloud.pages.dev" ||
+          h.endsWith(".workers.dev") ||
+          (h === "cic-cloud.com" && location.protocol !== "https:");
+        if (shouldRedirect) {
+          location.replace("https://cic-cloud.com" + location.pathname + location.search + location.hash);
+        }
+      })();
+    </script>
     <title>CIC — CA Interactive Cloud</title>
     <meta name="description" content="CIC - CA Interactive Cloud - منصة التعلم التفاعلية">
     <meta property="og:type" content="website" />
@@ -22,10 +41,6 @@
   <meta name="twitter:description" content="CIC - CA Interactive Cloud - منصة التعلم التفاعلية">
 </head>
   <body>
-    <!-- Redirect old domain → new domain instantly -->
-    <script>
-      if(location.hostname==="cic-cloud.lovable.app"){location.replace("https://cic-cloud.com"+location.pathname+location.search+location.hash)}
-    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

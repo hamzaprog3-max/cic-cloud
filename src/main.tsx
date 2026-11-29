@@ -5,10 +5,24 @@ import "./styles/apple-icloud.css";
 
 createRoot(document.getElementById("root")!).render(<App />);
 
-// Service Worker: only /sw-push.js (handles push + PWA). Clean any legacy /sw.js.
+// Service Worker: only /sw-push.js on canonical host (cic-cloud.com or localhost).
+// On any alias host (e.g. www.cic-cloud.com), unregister SWs and bounce to https://cic-cloud.com.
 if ("serviceWorker" in navigator) {
   (async () => {
     try {
+      const host = window.location.hostname;
+      const isCanonicalOrLocal =
+        host === "cic-cloud.com" || host === "localhost" || host === "127.0.0.1";
+
+      if (!isCanonicalOrLocal) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister().catch(() => undefined)));
+        window.location.replace(
+          "https://cic-cloud.com" + window.location.pathname + window.location.search + window.location.hash
+        );
+        return;
+      }
+
       // 1) Unregister any legacy service workers that aren't our push SW
       const regs = await navigator.serviceWorker.getRegistrations();
       for (const reg of regs) {

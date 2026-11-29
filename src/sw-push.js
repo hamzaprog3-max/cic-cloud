@@ -24,14 +24,30 @@ self.addEventListener("message", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    // Delete old/corrupted material caches, then claim clients
-    caches.keys().then((cacheNames) =>
-      Promise.all(
+    (async () => {
+      const host = self.location.hostname;
+      if (host !== "cic-cloud.com" && host !== "localhost" && host !== "127.0.0.1") {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+        await self.registration.unregister().catch(() => undefined);
+        const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+        for (const c of clients) {
+          try {
+            const u = new URL(c.url);
+            c.navigate && c.navigate("https://cic-cloud.com" + u.pathname + u.search + u.hash);
+          } catch {}
+        }
+        return;
+      }
+      // Delete old/corrupted material caches, then claim clients
+      const cacheNames = await caches.keys();
+      await Promise.all(
         cacheNames
           .filter((name) => name === 'cic-offline-materials-v1')
           .map((name) => caches.delete(name))
-      )
-    ).then(() => self.clients.claim())
+      );
+      await self.clients.claim();
+    })()
   );
 });
 

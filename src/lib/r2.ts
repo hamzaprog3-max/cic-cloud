@@ -12,7 +12,7 @@ const MULTIPART_CHUNK_SIZE = 20 * 1024 * 1024;
 export function getWorkerApiBase(): string {
   if (typeof window !== "undefined") {
     const host = window.location.hostname;
-    if (host.includes("cic-cloud.com") || host.includes("workers.dev")) {
+    if (host === "cic-cloud.com") {
       return "";
     }
   }
