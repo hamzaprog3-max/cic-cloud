@@ -6,7 +6,7 @@ import { db, type Course } from "@/lib/store";
 import { useI18n } from "@/lib/i18n";
 import { useYear } from "@/hooks/use-year";
 import { useNavigate } from "react-router-dom";
-import { openLink, extractFirstUrl } from "@/lib/utils";
+import { openLink, extractFirstUrl, parseDeadlineDate } from "@/lib/utils";
 
 const AUTO_DISMISS_MS = 10_000; // 10 seconds
 const BANNER_STALE_MS = 5 * 60 * 1000; // 5 minutes
@@ -98,20 +98,22 @@ const AnnouncementBanner = () => {
         return courseMatchesUser(course);
       })
       .map(m => {
-        const deadlineStr = m.deadline!.includes("T") ? m.deadline! : `${m.deadline!}T23:59:59`;
-        const deadline = new Date(deadlineStr);
+        const deadline = parseDeadlineDate(m.deadline);
+        if (!deadline) return null;
         const hoursLeft = Math.floor((deadline.getTime() - now.getTime()) / (1000 * 60 * 60));
         const minutesLeft = Math.floor((deadline.getTime() - now.getTime()) / (1000 * 60));
         const course = courses.find(c => c.id === m.course_id);
         return {
           id: m.id,
+          courseId: m.course_id,
+          categoryId: m.category_id,
           title: m.title,
           course: course ? (lang === "ar" ? course.name : course.code) : "",
           hoursLeft,
           minutesLeft
         };
       })
-      .filter(m => m.minutesLeft > 0 && m.minutesLeft <= 24 * 60)
+      .filter((m): m is NonNullable<typeof m> => Boolean(m && m.minutesLeft > 0 && m.minutesLeft <= 24 * 60))
       .sort((a, b) => a.minutesLeft - b.minutesLeft);
 
     const threeDaysAgo = new Date(Date.now() - 72 * 60 * 60 * 1000);
@@ -150,7 +152,7 @@ const AnnouncementBanner = () => {
       color: "text-red-500",
       bg: "bg-red-500/20 border-red-500/40 text-red-600 dark:text-red-400 font-medium",
       pulse: true,
-      link: null as string | null | undefined,
+      link: `/course/${a.courseId}?material=${encodeURIComponent(a.id)}${a.categoryId ? `&category=${encodeURIComponent(a.categoryId)}` : ""}` as string | null | undefined,
       customColor: undefined as string | undefined
     })),
     ...recentUpdates.map(u => ({

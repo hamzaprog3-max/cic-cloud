@@ -90,9 +90,12 @@ registerRoute(
   })
 );
 
-// ─── 4) Supabase REST API (Network-first with cache fallback, stale data offline)
+// ─── 4) Live D1 Public DB API & Legacy Supabase REST (Network-first with offline cache fallback)
 registerRoute(
-  ({ url }) => url.hostname.includes('supabase.co') && url.pathname.startsWith('/rest/'),
+  ({ url, request }) =>
+    request.method === 'GET' &&
+    ((url.origin === self.location.origin && url.pathname.startsWith('/api/db/') && !request.headers.has('authorization')) ||
+      (url.hostname.includes('supabase.co') && url.pathname.startsWith('/rest/'))),
   new NetworkFirst({
     cacheName: 'cic-api-data-v1',
     networkTimeoutSeconds: 4,
@@ -108,10 +111,9 @@ registerRoute(
   })
 );
 
-// ─── 5) Supabase Storage & Cloudflare R2 (Stale-While-Revalidate for materials)
-// Uses SWR so cached files load instantly but are refreshed in the background,
-// preventing stale/corrupted PDFs from persisting forever.
+// ─── 5) Supabase Storage & Cloudflare R2 (including same-origin /api/r2/view)
 const isMaterialRequest = (url) =>
+  (url.origin === self.location.origin && url.pathname === '/api/r2/view') ||
   (url.hostname.includes('supabase.co') && url.pathname.includes('/storage/')) ||
   url.hostname.includes('r2.cloudflarestorage.com') ||
   url.hostname.includes('r2.dev');

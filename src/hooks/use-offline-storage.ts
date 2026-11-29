@@ -25,9 +25,14 @@ export function useOfflineStorage() {
       for (const req of requests) {
         const res = await cache.match(req);
         if (res) {
-          const blob = await res.blob();
-          items.push({ url: req.url, size: blob.size });
-          totalBytes += blob.size;
+          const cl = parseInt(res.headers.get('content-length') || '0', 10);
+          let size = Number.isFinite(cl) && cl > 0 ? cl : 0;
+          if (!size) {
+            const blob = await res.blob();
+            size = blob.size;
+          }
+          items.push({ url: req.url, size });
+          totalBytes += size;
         }
       }
 
@@ -40,6 +45,9 @@ export function useOfflineStorage() {
 
   useEffect(() => {
     refreshCacheInfo();
+    const onSync = () => refreshCacheInfo();
+    window.addEventListener('cic-offline-updated', onSync);
+    return () => window.removeEventListener('cic-offline-updated', onSync);
   }, [refreshCacheInfo]);
 
   const saveToOffline = useCallback(async (url: string, onProgress?: (pct: number) => void, signal?: AbortSignal) => {
@@ -86,6 +94,7 @@ export function useOfflineStorage() {
       const cache = await caches.open(CACHE_NAME);
       await cache.put(url, res);
       await refreshCacheInfo();
+      window.dispatchEvent(new Event('cic-offline-updated'));
       return true;
     } catch (err: any) {
       if (err.name === 'AbortError') {
@@ -104,6 +113,7 @@ export function useOfflineStorage() {
       const deleted = await cache.delete(url);
       if (deleted) {
         await refreshCacheInfo();
+        window.dispatchEvent(new Event('cic-offline-updated'));
       }
       return deleted;
     } catch (err) {
@@ -152,18 +162,19 @@ export function useOfflineStorage() {
     for (let i = 0; i < total; i++) {
       if (signal?.aborted) return false;
       const url = urls[i];
+      let ok = true;
       if (!isCached(url)) {
-        await saveToOffline(url, (pct) => {
+        ok = await saveToOffline(url, (pct) => {
           if (onProgress) onProgress(successCount, total, pct);
         }, signal);
       }
       if (signal?.aborted) return false;
-      successCount++;
+      if (ok) successCount++;
       if (onProgress) {
         onProgress(successCount, total, 100);
       }
     }
-    return successCount === total;
+    return successCount > 0 && successCount === total;
   }, [isSupported, isCached, saveToOffline]);
 
   const clearAllOffline = useCallback(async () => {
@@ -173,6 +184,7 @@ export function useOfflineStorage() {
       const keys = await cache.keys();
       await Promise.all(keys.map(k => cache.delete(k)));
       await refreshCacheInfo();
+      window.dispatchEvent(new Event('cic-offline-updated'));
       return true;
     } catch (err) {
       console.error('Failed to clear cache:', err);

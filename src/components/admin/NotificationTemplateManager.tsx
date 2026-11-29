@@ -29,9 +29,13 @@ export default function NotificationTemplateManager() {
   }, []);
 
   const handleUpdate = async (id: string, title: string, message: string) => {
+    if (!title.trim() || !message.trim()) {
+      toast.error(lang === "ar" ? "يرجى ملء العنوان والنص قبل الحفظ" : "Title and message cannot be empty");
+      return;
+    }
     setSaving(id);
     try {
-      await db.updateNotificationTemplate(id, title, message);
+      await db.updateNotificationTemplate(id, title.trim(), message.trim());
       toast.success(lang === "ar" ? "تم تحديث القالب بنجاح ✅" : "Template updated successfully ✅");
     } catch (e) {
       toast.error(lang === "ar" ? "فشل تحديث القالب" : "Failed to update template");

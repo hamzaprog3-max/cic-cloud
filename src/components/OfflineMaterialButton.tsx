@@ -7,7 +7,7 @@ import { playClickSfx } from "@/hooks/use-sfx";
 import { cn } from "@/lib/utils";
 
 export const OfflineMaterialButton = ({ url, className }: { url: string; className?: string }) => {
-  const { isCached, saveToOffline, removeFromOffline, isSupported } = useOfflineStorage();
+  const { isCached, saveToOffline, removeFromOffline, getCachedUrl, isSupported } = useOfflineStorage();
   const { lang } = useI18n();
   const [isDownloading, setIsDownloading] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -54,10 +54,15 @@ export const OfflineMaterialButton = ({ url, className }: { url: string; classNa
     return (
       <div className={cn("flex items-center gap-[1px]", className)}>
         <button
-          onClick={(e) => {
+          onClick={async (e) => {
             e.stopPropagation();
             playClickSfx();
-            window.open(url, "_blank");
+            const blobUrl = await getCachedUrl(url);
+            if (blobUrl) {
+              window.open(blobUrl, "_blank", "noopener,noreferrer");
+            } else {
+              window.open(url, "_blank", "noopener,noreferrer");
+            }
           }}
           className="flex items-center gap-1.5 text-xs text-emerald-500 hover:bg-emerald-500/20 px-2 py-1 bg-emerald-500/10 rounded-s-full transition-all cursor-pointer"
           title={lang === "ar" ? "تصفح الملف أوفلاين" : "View Offline"}

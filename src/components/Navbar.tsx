@@ -103,9 +103,10 @@ const Navbar = () => {
   );
 
   const isRouteActive = (item: (typeof navItems)[number]) => {
-    if (item.exact || item.isHome) return location.pathname === item.to;
-    if (item.to === "/") return location.pathname === "/";
-    return location.pathname.startsWith(item.to);
+    const targetPath = item.to.split("?")[0];
+    if (item.exact || item.isHome) return location.pathname === targetPath;
+    if (targetPath === "/") return location.pathname === "/";
+    return location.pathname.startsWith(targetPath);
   };
 
   const openYearSwitcher = () => {

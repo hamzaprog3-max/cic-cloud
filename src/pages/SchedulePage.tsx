@@ -57,9 +57,22 @@ const SchedulePage = () => {
   const optimizedScheduleRef = useRef<HTMLDivElement>(null);
   
   const yearKey = year || "1";
-  const currentScheduleData = DEPT_SCHEDULES[selectedDept]?.[yearKey]?.[selectedSemester] || {};
+  const currentScheduleData = useMemo(
+    () => DEPT_SCHEDULES[selectedDept]?.[yearKey]?.[selectedSemester] || {},
+    [selectedDept, yearKey, selectedSemester]
+  );
   const allSections = Object.keys(currentScheduleData);
   const hasData = allSections.length > 0;
+
+  // Reset selection & edit state whenever year, semester, or department changes (prevents stale/undefined section crash)
+  useEffect(() => {
+    setSelected([]);
+    setShowCommon(false);
+    setSelectedDayCombos(null);
+    setCustomEdits({});
+    setEditMode(false);
+    setEditingCell(null);
+  }, [yearKey, selectedSemester, selectedDept]);
 
   const handleDeptChange = (dept: ScheduleDept) => {
     setSelectedDept(dept);
@@ -119,7 +132,7 @@ const SchedulePage = () => {
     });
     
     return merged;
-  }, [selected]);
+  }, [selected, currentScheduleData]);
 
   // Smart optimizer: find valid day combinations that cover ALL subjects (lectures + sections)
   // Without being tied to a specific section - pick from ANY available section
@@ -196,7 +209,7 @@ const SchedulePage = () => {
     const valid4Day = generateCombos(4).filter(isValidCombo);
 
     return { valid3Day, valid4Day, allSubjects: Array.from(allSubjects), lectureDays, sectionDays };
-  }, []);
+  }, [currentScheduleData]);
 
   // Generate ALL optimized schedules - NO CONFLICTS (only ONE class per time slot)
   const allOptimizedSchedules = useMemo(() => {
@@ -328,7 +341,7 @@ const SchedulePage = () => {
 
       return merged;
     });
-  }, [selectedDayCombos]);
+  }, [selectedDayCombos, currentScheduleData]);
 
   // Reset index when day combos change
   useEffect(() => {
@@ -609,7 +622,11 @@ const SchedulePage = () => {
         {!hasData ? (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="glass-card rounded-2xl p-12 text-center">
             <CalendarDays className="w-16 h-16 mx-auto mb-4 text-primary/30" />
-            <p className="text-lg font-display font-semibold text-muted-foreground">{t("schedule.aiScheduleEmpty")}</p>
+            <p className="text-lg font-display font-semibold text-muted-foreground">
+              {selectedDept === "cs"
+                ? (lang === "ar" ? "لا يوجد جدول مسجّل حالياً لهذا الفصل الدراسي / الفرقة" : "No schedule available yet for this year / semester")
+                : t("schedule.aiScheduleEmpty")}
+            </p>
           </motion.div>
         ) : (
 
@@ -759,7 +776,7 @@ const SchedulePage = () => {
                   className="glass-card rounded-2xl p-4 overflow-x-auto mb-8">
                   <div className="flex items-center justify-between mb-3">
                     <h3 className="font-display font-bold text-lg text-primary">
-                      {t("schedule.commonTitle")}: {t("schedule.sectionsLabel")} {selected.sort((a, b) => Number(a) - Number(b)).join(" و ")}
+                      {t("schedule.commonTitle")}: {t("schedule.sectionsLabel")} {[...selected].sort((a, b) => Number(a) - Number(b)).join(" و ")}
                     </h3>
                     {!editMode && (
                       <Button size="sm" onClick={() => handleDownload(commonScheduleRef, `Common-${selected.join("-")}`)} className="gap-2">
@@ -772,15 +789,16 @@ const SchedulePage = () => {
 
                 {/* Hidden export container */}
                 <div style={{ position: "absolute", left: "-9999px", top: 0 }}>
-                  {renderExportTable(commonScheduleData, DAYS_ORDER, `جدول مشترك: سكشن ${selected.sort((a, b) => Number(a) - Number(b)).join(" و ")}`)}
+                  {renderExportTable(commonScheduleData, DAYS_ORDER, `جدول مشترك: سكشن ${[...selected].sort((a, b) => Number(a) - Number(b)).join(" و ")}`)}
                 </div>
               </>
             ) : (
               <>
                 {/* Individual Section Schedules */}
                 <div className="space-y-6 mb-8">
-                  {selected.sort((a, b) => Number(a) - Number(b)).map(sec => {
+                  {[...selected].sort((a, b) => Number(a) - Number(b)).map(sec => {
                     const data = currentScheduleData[sec];
+                    if (!data) return null;
                     const mergedData: Record<string, Record<string, MergedEntry[]>> = {};
                     DAYS_ORDER.forEach(day => {
                       mergedData[day] = {};
@@ -810,8 +828,9 @@ const SchedulePage = () => {
                       <p style={{ fontSize: "14px", color: "#64748b", margin: "4px 0 0" }}>CA Interactive Cloud</p>
                     </div>
 
-                    {selected.sort((a, b) => Number(a) - Number(b)).map(sec => {
+                    {[...selected].sort((a, b) => Number(a) - Number(b)).map(sec => {
                       const data = currentScheduleData[sec];
+                      if (!data) return null;
                       return (
                         <div key={sec} style={{ marginBottom: "32px" }}>
                           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px" }}>

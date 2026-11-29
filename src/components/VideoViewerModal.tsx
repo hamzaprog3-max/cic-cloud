@@ -96,7 +96,10 @@ const VideoViewerModal = ({
     const initViewer = async () => {
       try {
         const cachedUrl = await getCachedUrl(videoUrl);
-        if (cancelled) return;
+        if (cancelled) {
+          if (cachedUrl) URL.revokeObjectURL(cachedUrl);
+          return;
+        }
 
         if (cachedUrl) {
           objectUrl = cachedUrl;
@@ -111,7 +114,7 @@ const VideoViewerModal = ({
             artist: "CIC Cloud",
             album: "محاضرات",
             artwork: [
-              { src: "/icon-512x512.png", sizes: "512x512", type: "image/png" },
+              { src: "/pwa-512x512.png", sizes: "512x512", type: "image/png" },
             ],
           });
         }
@@ -153,11 +156,13 @@ const VideoViewerModal = ({
   const handleDownload = useCallback(async () => {
     playClickSfx();
     try {
-      // Stream-download directly from Cloudinary CDN using fl_attachment (zero browser RAM buffering!)
+      // Stream-download directly from Cloudinary CDN or Cloudflare R2 Worker (zero browser RAM buffering!)
       const cldDownloadUrl = buildCloudinaryDownloadUrl(videoUrl);
-      if (cldDownloadUrl) {
+      const r2DlUrl = toR2DownloadUrl(videoUrl, fileName);
+      const directStreamUrl = cldDownloadUrl || (r2DlUrl.includes("/api/r2/download") ? r2DlUrl : null);
+      if (directStreamUrl) {
         const a = document.createElement("a");
-        a.href = cldDownloadUrl;
+        a.href = directStreamUrl;
         a.download = fileName;
         a.rel = "noopener noreferrer";
         document.body.appendChild(a);

@@ -77,7 +77,8 @@ const ManageModerators = ({ departments }: Props) => {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
 
-  // Legacy Supabase moderators import state
+  // Legacy Supabase moderators import state (collapsed by default)
+  const [showLegacyImport, setShowLegacyImport] = useState(false);
   const [syncUser, setSyncUser] = useState("");
   const [syncPass, setSyncPass] = useState("");
   const [syncingLegacy, setSyncingLegacy] = useState(false);
@@ -125,13 +126,17 @@ const ManageModerators = ({ departments }: Props) => {
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username || !password || !displayName) { toast.error(t("mod.allFieldsRequired")); return; }
+    if (!username.trim() || !password || !displayName.trim()) { toast.error(t("mod.allFieldsRequired")); return; }
+    if (password.length < 6) {
+      toast.error(lang === "ar" ? "كلمة المرور يجب أن تكون 6 أحرف على الأقل" : "Password must be at least 6 characters");
+      return;
+    }
     if (selectedPerms.length === 0) { toast.error(t("mod.selectOnePerm")); return; }
     if (!selectedDeptId) { toast.error(t("mod.selectDeptRequired")); return; }
-    if (moderators.some(m => m.username === username)) { toast.error(t("mod.usernameExists")); return; }
+    if (moderators.some(m => m.username.toLowerCase() === username.trim().toLowerCase())) { toast.error(t("mod.usernameExists")); return; }
     try {
       const newMod = await db.addModerator({
-        username, password, display_name: displayName,
+        username: username.trim(), password, display_name: displayName.trim(),
         permissions: selectedPerms,
         department_id: selectedDeptId || null,
         academic_year: selectedYear,
@@ -150,9 +155,13 @@ const ManageModerators = ({ departments }: Props) => {
   };
 
   const handleDelete = async (id: string) => {
-    await db.deleteModerator(id);
-    await loadMods();
-    toast.success(t("mod.deletedSuccess"));
+    try {
+      await db.deleteModerator(id);
+      await loadMods();
+      toast.success(t("mod.deletedSuccess"));
+    } catch (err: any) {
+      toast.error(err?.message || (lang === "ar" ? "فشل حذف المشرف" : "Failed to delete moderator"));
+    }
   };
 
   const openEdit = (mod: Moderator) => {
@@ -256,6 +265,7 @@ const ManageModerators = ({ departments }: Props) => {
                   <SelectItem value="2">{lang === "ar" ? "الصف الثاني" : "Second Year"}</SelectItem>
                   <SelectItem value="3">{lang === "ar" ? "الصف الثالث" : "Third Year"}</SelectItem>
                   <SelectItem value="4">{lang === "ar" ? "الصف الرابع" : "Fourth Year"}</SelectItem>
+                  <SelectItem value="2b">{lang === "ar" ? "الثاني - بكالوريا" : "2nd Year - Bachelor"}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -337,35 +347,49 @@ const ManageModerators = ({ departments }: Props) => {
               <SelectItem value="2">{lang === "ar" ? "الصف الثاني" : "Second Year"}</SelectItem>
               <SelectItem value="3">{lang === "ar" ? "الصف الثالث" : "Third Year"}</SelectItem>
               <SelectItem value="4">{lang === "ar" ? "الصف الرابع" : "Fourth Year"}</SelectItem>
+              <SelectItem value="2b">{lang === "ar" ? "الثاني - بكالوريا" : "2nd Year - Bachelor"}</SelectItem>
             </SelectContent>
           </Select>
         </div>
-        <div className="glass-card rounded-xl p-4 mb-4 border border-primary/20 bg-primary/5">
-          <p className="text-xs font-semibold text-primary mb-2">
-            {lang === "ar"
-              ? "🔄 استيراد حسابات المشرفين السابقين من السيرفر القديم (مرة واحدة فقط):"
-              : "🔄 Import Legacy Moderators (one-time):"}
-          </p>
-          <form onSubmit={handleSyncLegacy} className="flex flex-wrap gap-2">
-            <Input
-              placeholder={lang === "ar" ? "يوزرنيم المالك الأصلي" : "Original owner username"}
-              value={syncUser}
-              onChange={e => setSyncUser(e.target.value)}
-              className="bg-background/80 h-8 text-xs flex-1 min-w-[130px]"
-            />
-            <Input
-              type="password"
-              placeholder={lang === "ar" ? "باسورد المالك الأصلي" : "Original owner password"}
-              value={syncPass}
-              onChange={e => setSyncPass(e.target.value)}
-              className="bg-background/80 h-8 text-xs flex-1 min-w-[130px]"
-            />
-            <Button type="submit" size="sm" disabled={syncingLegacy} className="h-8 text-xs">
-              {syncingLegacy
-                ? (lang === "ar" ? "جاري الاستيراد..." : "Importing...")
-                : (lang === "ar" ? "استيراد المشرفين" : "Import")}
-            </Button>
-          </form>
+        <div className="mb-4">
+          <button
+            type="button"
+            onClick={() => setShowLegacyImport((v) => !v)}
+            className="text-xs font-medium text-muted-foreground hover:text-primary transition-colors"
+          >
+            {showLegacyImport
+              ? (lang === "ar" ? "▲ إخفاء استيراد المشرفين القدامى" : "▲ Hide legacy import")
+              : (lang === "ar" ? "🔄 استيراد مشرفين من السيرفر القديم (اختياري)" : "🔄 Import legacy moderators (optional)")}
+          </button>
+          {showLegacyImport && (
+            <div className="glass-card rounded-xl p-4 mt-2 border border-primary/20 bg-primary/5">
+              <p className="text-xs font-semibold text-primary mb-2">
+                {lang === "ar"
+                  ? "🔄 استيراد حسابات المشرفين السابقين من السيرفر القديم (مرة واحدة فقط):"
+                  : "🔄 Import Legacy Moderators (one-time):"}
+              </p>
+              <form onSubmit={handleSyncLegacy} className="flex flex-wrap gap-2">
+                <Input
+                  placeholder={lang === "ar" ? "يوزرنيم المالك الأصلي" : "Original owner username"}
+                  value={syncUser}
+                  onChange={e => setSyncUser(e.target.value)}
+                  className="bg-background/80 h-8 text-xs flex-1 min-w-[130px]"
+                />
+                <Input
+                  type="password"
+                  placeholder={lang === "ar" ? "باسورد المالك الأصلي" : "Original owner password"}
+                  value={syncPass}
+                  onChange={e => setSyncPass(e.target.value)}
+                  className="bg-background/80 h-8 text-xs flex-1 min-w-[130px]"
+                />
+                <Button type="submit" size="sm" disabled={syncingLegacy} className="h-8 text-xs">
+                  {syncingLegacy
+                    ? (lang === "ar" ? "جاري الاستيراد..." : "Importing...")
+                    : (lang === "ar" ? "استيراد المشرفين" : "Import")}
+                </Button>
+              </form>
+            </div>
+          )}
         </div>
 
         <div className="space-y-3">
@@ -382,7 +406,9 @@ const ManageModerators = ({ departments }: Props) => {
                         <span className="text-xs text-primary font-medium">{getDeptName(mod.department_id)}</span>
                       )}
                       <span className="text-[11px] px-2 py-0.5 rounded-full bg-secondary text-secondary-foreground font-semibold">
-                        {mod.academic_year === "2"
+                        {mod.academic_year === "2b"
+                          ? (lang === "ar" ? "الثاني - بكالوريا" : "2nd Year - Bachelor")
+                          : mod.academic_year === "2"
                           ? (lang === "ar" ? "الصف الثاني" : "2nd Year")
                           : mod.academic_year === "3"
                           ? (lang === "ar" ? "الصف الثالث" : "3rd Year")

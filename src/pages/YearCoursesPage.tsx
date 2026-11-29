@@ -57,32 +57,39 @@ const YearCoursesPage = () => {
     initialDataUpdatedAt: 0,
   });
 
+  // Also include courses explicitly shared with this department via shared_department_courses!
+  const { data: sharedCourseIds = [] } = useQuery({
+    queryKey: ["shared-courses-dept", targetDeptId],
+    queryFn: () => db.getSharedCoursesForDept(targetDeptId!),
+    enabled: Boolean(targetDeptId),
+  });
+
+  const sharedSet = new Set(sharedCourseIds);
   const baseCourses = targetDeptId
-    ? allCourses.filter(c => c.department_id === targetDeptId)
+    ? allCourses.filter(c => c.department_id === targetDeptId || sharedSet.has(c.id))
     : allCourses;
 
   const courses = baseCourses.filter(c =>
     (c.academic_year || "1") === yearId &&
     c.code !== "BACHELOR-PROG" &&
-    (!semesterId || semesterId === "all" || (c.semester || "1") === semesterId)
+    (!semesterId || semesterId === "all" || (c.semester || "2") === semesterId)
   );
 
   const department = departments.find(d => d.id === deptId || d.id === targetDeptId);
 
-  // Save department context for schedule page and notifications
-  useQuery({
-    queryKey: ["dept-context", department?.name_en],
-    queryFn: () => {
-      if (department) {
-        const ctx = department.name_en === "CS" ? "cs" : "ai_cyber";
-        localStorage.setItem("cic_dept_context", ctx);
-        syncPushPreferences(ctx, yearId);
-        window.dispatchEvent(new CustomEvent("cic-dept-change", { detail: ctx }));
-      }
-      return null;
-    },
-    enabled: !!department,
-  });
+  // Save department context for schedule page and notifications (proper useEffect, handles Bachelor too!)
+  useEffect(() => {
+    if (!department) return;
+    const ctx =
+      department.name_en === "CS"
+        ? "cs"
+        : department.name_en === "Bachelor"
+          ? "bachelor"
+          : "ai_cyber";
+    localStorage.setItem("cic_dept_context", ctx);
+    syncPushPreferences(ctx, yearId);
+    window.dispatchEvent(new CustomEvent("cic-dept-change", { detail: ctx }));
+  }, [department, yearId]);
 
   const { data: courseUrls = [] } = useQuery({
     queryKey: ["course-urls", courses.map(c => c.id)],
@@ -168,7 +175,7 @@ const YearCoursesPage = () => {
                       </div>
 
                       <div className="flex items-center justify-end gap-1.5 text-sm font-medium transition-colors mt-auto opacity-80 group-hover:opacity-100" style={{ color: `hsl(${course.color})` }}>
-                         <Arrow className="w-4 h-4 rtl:rotate-180" /> {t("index.openCourse")}
+                         <Arrow className="w-4 h-4" /> {t("index.openCourse")}
                       </div>
                     </div>
                   </motion.div>

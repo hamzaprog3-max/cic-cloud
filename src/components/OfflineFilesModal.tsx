@@ -82,13 +82,13 @@ export const OfflineFilesModal = ({ open, onOpenChange }: OfflineFilesModalProps
     }
   };
 
-  const handleOpenFile = (url: string, title: string) => {
+  const handleOpenFile = (url: string, title: string, materialId?: string, course?: any) => {
     playClickSfx();
-    const isVideo = url.match(/\.(mp4|webm|ogg|mov|mkv|avi|mp3|wav|m4a|aac)$/i);
+    const isVideo = /\.(mp4|webm|ogg|mov|mkv|avi|mp3|wav|m4a|aac)(\?.*)?$/i.test(url);
     if (isVideo) {
       setViewingVideo({ url, title });
     } else {
-      setViewingPdf({ url, title });
+      setViewingPdf({ url, title, materialId, course } as any);
     }
   };
 
@@ -143,28 +143,37 @@ export const OfflineFilesModal = ({ open, onOpenChange }: OfflineFilesModalProps
               </div>
             ) : (
               cachedItems.map((item, idx) => {
-                // Find matching material
+                // Find matching material (both pdf_url and video_url!)
                 const cleanItemUrl = item.url.split("?")[0];
                 const material = materials.find(
-                  (m) => m.pdf_url && m.pdf_url.split("?")[0] === cleanItemUrl
+                  (m) =>
+                    (m.pdf_url && m.pdf_url.split("?")[0] === cleanItemUrl) ||
+                    (m.video_url && m.video_url.split("?")[0] === cleanItemUrl)
                 );
 
                 const course = material
                   ? courses.find((c) => c.id === material.course_id)
                   : null;
 
+                let decodedFallback = "";
+                try {
+                  decodedFallback = decodeURIComponent(cleanItemUrl.split("/").pop() || "");
+                } catch {
+                  decodedFallback = cleanItemUrl.split("/").pop() || "";
+                }
+
                 const displayName =
                   material?.pdf_display_name ||
                   material?.title ||
-                  decodeURIComponent(cleanItemUrl.split("/").pop() || "") ||
+                  decodedFallback ||
                   (lang === "ar" ? `ملف #${idx + 1}` : `File #${idx + 1}`);
 
-                const isVideo = item.url.match(/\.(mp4|webm|ogg|mov|mkv|avi|mp3|wav|m4a|aac)$/i);
+                const isVideo = /\.(mp4|webm|ogg|mov|mkv|avi|mp3|wav|m4a|aac)(\?.*)?$/i.test(item.url);
 
                 return (
                   <div
                     key={item.url}
-                    onClick={() => handleOpenFile(item.url, displayName)}
+                    onClick={() => handleOpenFile(item.url, displayName, material?.id, course)}
                     className="group relative flex items-center justify-between gap-3 p-3 rounded-xl border border-border/60 bg-card hover:bg-secondary/40 hover:border-primary/40 transition-all cursor-pointer shadow-sm"
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -288,6 +297,8 @@ export const OfflineFilesModal = ({ open, onOpenChange }: OfflineFilesModalProps
             }}
             pdfUrl={viewingPdf.url}
             title={viewingPdf.title}
+            materialId={(viewingPdf as any).materialId}
+            course={(viewingPdf as any).course}
           />
         </Suspense>
       )}

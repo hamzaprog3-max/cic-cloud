@@ -125,7 +125,12 @@ const YearDepartmentsPage = () => {
                   onClick={() => {
                     playClickSfx();
                     // Set context for Schedules and Announcements
-                    const deptContext = dept.name_en === "CS" ? "cs" : "ai_cyber";
+                    const deptContext =
+                      dept.name_en === "CS"
+                        ? "cs"
+                        : dept.name_en === "Bachelor"
+                          ? "bachelor"
+                          : "ai_cyber";
                     localStorage.setItem("cic_dept_context", deptContext);
                     syncPushPreferences(deptContext, yearId);
                     window.dispatchEvent(new CustomEvent("cic-dept-change", { detail: deptContext }));

@@ -6,12 +6,12 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Maximize, Minimize, Loader2, WifiOff, FileText, RotateCw, AlertTriangle, Sparkles } from "lucide-react";
+import { Maximize, Minimize, Loader2, WifiOff, FileText, RotateCw, AlertTriangle, Sparkles, Download } from "lucide-react";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useState, useCallback, useEffect, useRef, lazy, Suspense } from "react";
 import { cn } from "@/lib/utils";
 import { useOfflineStorage } from "@/hooks/use-offline-storage";
-import { toR2ViewUrl } from "@/lib/r2";
+import { toR2ViewUrl, toR2DownloadUrl } from "@/lib/r2";
 const AiLectureExplainerModal = lazy(() => import("@/components/AiLectureExplainerModal"));
 
 import type { Course } from "@/lib/store";
@@ -50,6 +50,13 @@ const PdfViewerModal = ({
   const [reloadKey, setReloadKey] = useState(0);
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
+  }, []);
 
   // Auto-maximize on mobile
   useEffect(() => {
@@ -65,18 +72,35 @@ const PdfViewerModal = ({
     displayName?.match(/\.(jpg|jpeg|png|gif|webp|svg|bmp)$/i)
   );
 
+  const isOfficeDoc = !!(
+    !isImg &&
+    (pdfUrl?.match(/\.(pptx?|docx?|xlsx?)(\?.*)?$/i) ||
+      displayName?.match(/\.(pptx?|docx?|xlsx?)$/i))
+  );
+
+  const isDownloadOnlyFile = !!(
+    !isImg &&
+    !isOfficeDoc &&
+    (pdfUrl?.match(/\.(zip|rar|7z|tar|gz)(\?.*)?$/i) ||
+      displayName?.match(/\.(zip|rar|7z|tar|gz)$/i))
+  );
+
   // Resolve the source: prefer a valid offline copy, otherwise the network URL.
   useEffect(() => {
     if (!open || !pdfUrl) return;
 
     let cancelled = false;
     let currentObjectUrl: string | null = null;
-    setIsLoading(true);
+    setIsLoading(!isDownloadOnlyFile);
     setCacheChecked(false);
     setLoadError(null);
 
     const resolveSource = async () => {
       try {
+        if (isOfficeDoc || isDownloadOnlyFile) {
+          setObjectUrl(null);
+          return;
+        }
         const cachedUrl = await getCachedUrl(pdfUrl);
         if (cancelled) {
           if (cachedUrl) URL.revokeObjectURL(cachedUrl);
@@ -117,39 +141,62 @@ const PdfViewerModal = ({
 
     return () => {
       cancelled = true;
+      if (pollRef.current) {
+        clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
       if (currentObjectUrl) {
         URL.revokeObjectURL(currentObjectUrl);
       }
       setObjectUrl(null);
       setCacheChecked(false);
     };
-  }, [open, pdfUrl, getCachedUrl, removeFromOffline, isImg]);
+  }, [open, pdfUrl, getCachedUrl, removeFromOffline, isImg, isOfficeDoc, isDownloadOnlyFile]);
 
   const handleOpenChange = useCallback(
     (value: boolean) => {
       if (!value) {
+        if (pollRef.current) {
+          clearInterval(pollRef.current);
+          pollRef.current = null;
+        }
         if (!isMobile) setIsMaximized(false);
         setUseNativeViewer(false);
         setLoadError(null);
+        setAiModalOpen(false);
       }
       onOpenChange(value);
     },
     [onOpenChange, isMobile]
   );
 
-  const fileName = title
-    ? `${title}.pdf`
-    : displayName
-      ? `${displayName}.pdf`
-      : `document.pdf`;
+  const detectedExt = (() => {
+    const m1 = pdfUrl?.match(/\.([a-z0-9]{2,5})(\?.*)?$/i);
+    if (m1) return `.${m1[1].toLowerCase()}`;
+    const m2 = displayName?.match(/\.([a-z0-9]{2,5})$/i);
+    if (m2) return `.${m2[1].toLowerCase()}`;
+    return isImg ? ".png" : ".pdf";
+  })();
+
+  const rawTitle = title || displayName || "document";
+  const fileName = /\.[a-z0-9]{2,5}$/i.test(rawTitle) ? rawTitle : `${rawTitle}${detectedExt}`;
 
   const sourceKind: SourceKind = objectUrl ? "cache" : "network";
   const resolvedNetworkUrl = pdfUrl ? toR2ViewUrl(pdfUrl) : pdfUrl;
   const finalPdfUrl = objectUrl || resolvedNetworkUrl;
-  const usesPdfJs = !isImg && !useNativeViewer;
-  const viewerUrl = usesPdfJs
-    ? `/pdfjs-viewer/web/viewer.html?file=${encodeURIComponent(finalPdfUrl)}`
-    : finalPdfUrl;
+  const usesPdfJs = !isImg && !isOfficeDoc && !isDownloadOnlyFile && !useNativeViewer;
+  const publicHttpsForOffice =
+    pdfUrl && /^https?:\/\//i.test(pdfUrl)
+      ? pdfUrl
+      : resolvedNetworkUrl
+        ? new URL(resolvedNetworkUrl, window.location.origin).toString()
+        : "";
+  const viewerUrl = isOfficeDoc
+    ? `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(publicHttpsForOffice)}`
+    : usesPdfJs
+      ? `/pdfjs-viewer/web/viewer.html?file=${encodeURIComponent(finalPdfUrl)}`
+      : finalPdfUrl;
+  const directDownloadHref = pdfUrl ? toR2DownloadUrl(pdfUrl, fileName) : "#";
 
   /**
    * pdf.js fails silently (blank "0 of 0") when a document can't be loaded.
@@ -201,7 +248,10 @@ const PdfViewerModal = ({
     const finish = (error?: string) => {
       if (settled) return;
       settled = true;
-      clearInterval(poll);
+      if (pollRef.current) {
+        clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
       if (error) {
         handlePdfJsFailure(error);
       } else {
@@ -209,11 +259,14 @@ const PdfViewerModal = ({
       }
     };
 
+    if (pollRef.current) clearInterval(pollRef.current);
+
     // Poll the viewer: pdf.js creates its loading task asynchronously, and a failure
     // may happen before we get here — the task's promise still reports it either way.
     const poll = setInterval(() => {
       if (!iframeRef.current || iframeRef.current.contentWindow !== win) {
-        clearInterval(poll); // iframe was replaced/closed
+        clearInterval(poll);
+        if (pollRef.current === poll) pollRef.current = null;
         return;
       }
       if (app.pdfDocument) {
@@ -241,6 +294,7 @@ const PdfViewerModal = ({
         finish("timed out while loading the document");
       }
     }, 500);
+    pollRef.current = poll;
   }, [usesPdfJs, handlePdfJsFailure]);
 
   const handleRetry = () => {
@@ -278,30 +332,42 @@ const PdfViewerModal = ({
               </DialogDescription>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setAiModalOpen(true)}
-                className="gap-1.5 text-xs h-9 bg-primary/10 text-primary border-primary/20 hover:bg-primary/20 font-semibold"
-                title="شرح وتلخيص المحاضرة بالذكاء الاصطناعي"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-primary animate-pulse" />
-                {!isMobile && "شرح AI"}
-              </Button>
-              <Button
-                size="sm"
-                variant={useNativeViewer ? "default" : "outline"}
-                onClick={() => {
-                  setLoadError(null);
-                  setIsLoading(true);
-                  setUseNativeViewer(!useNativeViewer);
-                }}
-                className="gap-1.5 text-xs h-9"
-                title={useNativeViewer ? "العودة للعارض الأساسي" : "تبديل العارض (إذا كانت الشاشة سوداء)"}
-              >
-                <FileText className="w-4 h-4" />
-                {!isMobile && (useNativeViewer ? "العارض الأساسي" : "تبديل العارض")}
-              </Button>
+              {!isDownloadOnlyFile && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAiModalOpen(true)}
+                  className="gap-1.5 text-xs h-9 bg-primary/10 text-primary border-primary/20 hover:bg-primary/20 font-semibold"
+                  title="شرح وتلخيص المحاضرة بالذكاء الاصطناعي"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-primary animate-pulse" />
+                  {!isMobile && "شرح AI"}
+                </Button>
+              )}
+              {(isOfficeDoc || isDownloadOnlyFile) && (
+                <Button size="sm" asChild className="gap-1.5 text-xs h-9">
+                  <a href={directDownloadHref} download={fileName} rel="noopener noreferrer">
+                    <Download className="w-3.5 h-3.5" />
+                    {!isMobile && "تحميل الملف"}
+                  </a>
+                </Button>
+              )}
+              {!isImg && !isOfficeDoc && !isDownloadOnlyFile && (
+                <Button
+                  size="sm"
+                  variant={useNativeViewer ? "default" : "outline"}
+                  onClick={() => {
+                    setLoadError(null);
+                    setIsLoading(true);
+                    setUseNativeViewer(!useNativeViewer);
+                  }}
+                  className="gap-1.5 text-xs h-9"
+                  title={useNativeViewer ? "العودة للعارض الأساسي" : "تبديل العارض (إذا كانت الشاشة سوداء)"}
+                >
+                  <FileText className="w-4 h-4" />
+                  {!isMobile && (useNativeViewer ? "العارض الأساسي" : "تبديل العارض")}
+                </Button>
+              )}
               {!isMobile && (
                 <Button
                   size="sm"
@@ -347,7 +413,23 @@ const PdfViewerModal = ({
             </div>
           )}
           {open && cacheChecked && !isOfflineButNotCached && !loadError && (
-            isImg ? (
+            isDownloadOnlyFile ? (
+              <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-4">
+                <FileText className="w-14 h-14 text-primary/60" />
+                <div className="space-y-1 max-w-md">
+                  <h3 className="text-base font-bold">{fileName}</h3>
+                  <p className="text-xs text-muted-foreground">
+                    هذا الملف مضغوط ولا يدعم العرض المباشر داخل المتصفح — اضغط بالأسفل لتحميله فوراً.
+                  </p>
+                </div>
+                <Button asChild className="gap-2 rounded-full">
+                  <a href={directDownloadHref} download={fileName} rel="noopener noreferrer">
+                    <Download className="w-4 h-4" />
+                    تحميل الملف الآن
+                  </a>
+                </Button>
+              </div>
+            ) : isImg ? (
               <div className="w-full h-full flex items-center justify-center overflow-auto bg-[#323639]">
                 <img
                   src={viewerUrl}

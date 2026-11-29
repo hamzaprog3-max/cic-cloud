@@ -31,7 +31,6 @@ import BachelorTechPage from "./pages/BachelorTechPage";
 // Lazy load heavy pages for faster initial load
 const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
 const SchedulePage = lazy(() => import("./pages/SchedulePage"));
-const AuditLog = lazy(() => import("./pages/AuditLog"));
 
 // Lazy load heavy visual components
 const ParticleBackground = lazy(() => import("./components/ParticleBackground"));
@@ -99,6 +98,9 @@ const AnimatedRoutes = () => {
 };
 
 const AppContent = () => {
+  const location = useLocation();
+  const isAdminOrLogin = location.pathname.startsWith("/admin") || location.pathname === "/login";
+
   useEffect(() => {
     if ("serviceWorker" in navigator) {
       const handler = (event: MessageEvent) => {
@@ -116,15 +118,19 @@ const AppContent = () => {
       <Suspense fallback={null}><ParticleBackground /></Suspense>
       <Navbar />
       <OfflineBanner />
-      <OfflineIntroPrompt />
-      <AnnouncementBanner />
-      <DhikrBanner />
-      <NotificationPrompt />
-      <InstallPrompt />
-      <YearPickerModal />
+      {!isAdminOrLogin && (
+        <>
+          <OfflineIntroPrompt />
+          <AnnouncementBanner />
+          <DhikrBanner />
+          <NotificationPrompt />
+          <InstallPrompt />
+          <YearPickerModal />
+        </>
+      )}
       <div className="relative z-10 min-h-screen">
         <AnimatedRoutes />
-        <DesignMagicOverlay />
+        {!isAdminOrLogin && <DesignMagicOverlay />}
       </div>
     </>
   );

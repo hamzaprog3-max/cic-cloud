@@ -1,19 +1,21 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { db, type Notification } from "@/lib/store";
+import { auth, db, type Notification } from "@/lib/store";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Bell, Send, Clock, RefreshCw } from "lucide-react";
+import { Bell, Send, Clock, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { safeFormatDate } from "@/lib/utils";
+import { safeFormatDate, normalizeLink } from "@/lib/utils";
 import { ar, enUS } from "date-fns/locale";
 
 const NotificationManager = () => {
   const { t, lang } = useI18n();
   const locale = lang === "ar" ? ar : enUS;
+  const user = auth.getCurrentUser();
+  const isOwner = user.role === "owner";
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
@@ -31,20 +33,24 @@ const NotificationManager = () => {
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title || !message) { toast.error(t("notif.titleMessageReq")); return; }
+    if (!title.trim() || !message.trim()) { toast.error(t("notif.titleMessageReq")); return; }
     setLoading(true);
 
     try {
+      const safeLink = link.trim() ? normalizeLink(link) : null;
       await db.addNotification({
-        title, message, target_audience: targetAudience,
+        title: title.trim(),
+        message: message.trim(),
+        target_audience: targetAudience,
         target_year: targetYear === "all" ? null : targetYear,
-        link: link || null, sent_by: "owner",
+        link: safeLink,
+        sent_by: isOwner ? "owner" : (user.displayName || "moderator"),
       });
 
       // Try to show a local notification for the sender (safely using Service Worker for Android compatibility)
       if ("Notification" in window && "serviceWorker" in navigator && window.Notification.permission === "granted") {
         navigator.serviceWorker.ready.then(registration => {
-          registration.showNotification(title, { body: message, icon: "/logo.png" }).catch(e => console.log("Local notif error", e));
+          registration.showNotification(title.trim(), { body: message.trim(), icon: "/logo.png" }).catch(e => console.log("Local notif error", e));
         }).catch(() => { /* ignore */ });
       }
 
@@ -55,6 +61,16 @@ const NotificationManager = () => {
       toast.error(t("notif.sentFail"));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleDeleteNotification = async (id: string) => {
+    try {
+      await db.deleteNotification(id);
+      await loadNotifications();
+      toast.success(lang === "ar" ? "تم حذف الإشعار ✅" : "Notification deleted ✅");
+    } catch (err: any) {
+      toast.error(err?.message || (lang === "ar" ? "فشل حذف الإشعار" : "Failed to delete notification"));
     }
   };
 
@@ -95,6 +111,7 @@ const NotificationManager = () => {
               {loading ? t("notif.sending") : t("notif.send")}
             </Button>
 
+            {isOwner && (
             <div className="pt-3 border-t border-border/50">
               <Button 
                 type="button" 
@@ -102,31 +119,33 @@ const NotificationManager = () => {
                 className="w-full text-xs text-amber-500 border-amber-500/30 hover:bg-amber-500/10 flex items-center justify-center gap-1.5"
                 disabled={loading}
                 onClick={async () => {
-                  const confirmed = window.confirm(lang === "ar" ? "هل تريد إرسال أمر تحديث ومسح الكاش فوراً لجميع أجهزة المستخدمين؟" : "Send update & cache clear command to all users?");
+                  const confirmed = window.confirm(lang === "ar" ? "هل تريد تحديث كاش السيرفر فوراً وإرسال إشعار تحديث للجميع؟" : "Refresh server cache immediately and notify all users?");
                   if (!confirmed) return;
                   setLoading(true);
                   try {
+                    await db.refreshPublicCache();
                     await db.addNotification({
                       title: "تحديث جديد لمنصة CIC 🚀",
-                      message: "تم تحديث المنصة وتحسين الأداء. تم مسح الذاكرة المؤقتة تلقائياً لضمان ظهور أحدث نسخة.",
+                      message: "تم تحديث المنصة وتحسين الأداء وتحديث البيانات للجميع.",
                       target_audience: "all",
                       target_year: null,
                       link: "/",
                       sent_by: "owner",
                     });
-                    toast.success(lang === "ar" ? "تم إرسال أمر التحديث ومسح الكاش بنجاح!" : "Update & cache clear sent successfully!");
+                    toast.success(lang === "ar" ? "تم تحديث كاش السيرفر وإرسال الإشعار بنجاح ✅" : "Server cache refreshed & notification sent ✅");
                     await loadNotifications();
                   } catch (err: any) {
-                    toast.error(err?.message || "فشل إرسال التحديث");
+                    toast.error(err?.message || "فشل تحديث الكاش");
                   } finally {
                     setLoading(false);
                   }
                 }}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                {lang === "ar" ? "إرسال أمر مسح الكاش والتحديث للكل" : "Send Clear Cache & Update to All"}
+                {lang === "ar" ? "تحديث كاش السيرفر وإشعار الكل" : "Refresh Server Cache & Notify All"}
               </Button>
             </div>
+            )}
           </form>
         </div>
       </motion.div>
@@ -156,12 +175,27 @@ const NotificationManager = () => {
                         {notif.target_year && ` - ${lang === "ar" ? "الصف" : "Year"} ${notif.target_year}`}
                       </span>
                     </div>
-                    {notif.link && (
-                      <a href={notif.link} target="_blank" rel="noopener noreferrer" className="text-xs text-primary hover:underline mt-1 inline-block">
+                    {notif.link && normalizeLink(notif.link) && (
+                      <a
+                        href={normalizeLink(notif.link)!}
+                        target={normalizeLink(notif.link)!.startsWith("/") ? undefined : "_blank"}
+                        rel={normalizeLink(notif.link)!.startsWith("/") ? undefined : "noopener noreferrer"}
+                        className="text-xs text-primary hover:underline mt-1 inline-block break-all"
+                      >
                         {notif.link}
                       </a>
                     )}
                   </div>
+                  {isOwner && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteNotification(notif.id)}
+                      title={lang === "ar" ? "حذف الإشعار" : "Delete notification"}
+                      className="p-1.5 ms-2 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </motion.div>
             ))

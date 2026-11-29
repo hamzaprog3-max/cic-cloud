@@ -26,10 +26,39 @@ const YearPickerModal = ({ open, onClose }: Props) => {
   const location = useLocation();
   const navigate = useNavigate();
 
-  // Never show the picker on admin/auth pages, nor when already on year/course pages
-  const isNavigatingYear = location.pathname.startsWith("/year/") || location.pathname.startsWith("/course/");
+  const [manualOpen, setManualOpen] = useState(false);
+
+  // Listen for Navbar "Switch Year / Department" button event
+  useEffect(() => {
+    const onOpenPicker = () => {
+      setStep(1);
+      setSelectedYear(year);
+      setManualOpen(true);
+    };
+    window.addEventListener("cic-open-year-picker", onOpenPicker);
+    return () => window.removeEventListener("cic-open-year-picker", onOpenPicker);
+  }, [year]);
+
+  // Never auto-show the picker on admin/auth pages, nor when directly opening year/course/slug course pages
+  const pathParts = location.pathname.split("/").filter(Boolean);
+  const isSlugCourseRoute =
+    pathParts.length >= 3 &&
+    ["1", "2", "3", "4", "2b"].includes(pathParts[0]) &&
+    ["1", "2"].includes(pathParts[1]);
+  const isNavigatingYear =
+    location.pathname.startsWith("/year/") ||
+    location.pathname.startsWith("/course/") ||
+    isSlugCourseRoute;
   const isAdminRoute = location.pathname.startsWith("/admin") || location.pathname.startsWith("/login");
-  const visible = !isAdminRoute && !isNavigatingYear && (open ?? (!year || !localStorage.getItem("cic_dept_context")));
+  const isForcedOpen = Boolean(open || manualOpen);
+  const visible =
+    !isAdminRoute &&
+    (isForcedOpen || (!isNavigatingYear && (!year || !localStorage.getItem("cic_dept_context"))));
+
+  const handleClose = () => {
+    setManualOpen(false);
+    handleClose();
+  };
 
   const [step, setStep] = useState<1 | 2>(!year ? 1 : 2);
   const [selectedYear, setSelectedYear] = useState<string | null>(year);
@@ -45,9 +74,13 @@ const YearPickerModal = ({ open, onClose }: Props) => {
     if (["3", "4"].includes(y)) {
       setYear(y);
       setStoredYear(y);
+      localStorage.setItem("cic_dept_context", "all");
+      localStorage.setItem("cic_push_dept", "all");
+      syncPushPreferences("all", y);
+      window.dispatchEvent(new CustomEvent("cic-dept-change", { detail: "all" }));
       setStoredClassRoute(`/year/${y}/semesters`);
       navigate(`/year/${y}/semesters`);
-      onClose?.();
+      handleClose();
     } else {
       setStep(2);
     }
@@ -81,7 +114,7 @@ const YearPickerModal = ({ open, onClose }: Props) => {
       navigate(targetUrl);
     }
 
-    onClose?.();
+    handleClose();
   };
 
   // If there are no departments for this year yet, just finish (side effect, not during render)
@@ -165,8 +198,8 @@ const YearPickerModal = ({ open, onClose }: Props) => {
                 )}
               </>
             )}
-            {onClose && (
-              <button onClick={onClose} className="mt-4 text-xs text-muted-foreground hover:text-foreground">
+            {(onClose || manualOpen) && (
+              <button onClick={handleClose} className="mt-4 text-xs text-muted-foreground hover:text-foreground">
                 {lang === "ar" ? "إغلاق" : "Close"}
               </button>
             )}

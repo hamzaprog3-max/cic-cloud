@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
-import { db, type Course, type MaterialCategory, type Material } from "@/lib/store";
+import { db, auth, categoriesForDepartment, type Course, type MaterialCategory, type Material } from "@/lib/store";
 import { useI18n } from "@/lib/i18n";
-import { auth } from "@/lib/store";
+import { translateCourseName } from "@/lib/subject-translations";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ShieldAlert,
@@ -18,7 +18,8 @@ import {
   FolderUp,
   RefreshCw,
   X,
-  FileText
+  FileText,
+  KeyRound,
 } from "lucide-react";
 import { safeFormatDate } from "@/lib/utils";
 import { ar, enUS } from "date-fns/locale";
@@ -117,6 +118,13 @@ const ACTION_CONFIG: Record<
     bgColor: "bg-red-400/10",
     labelAr: "حذف إعلان",
     labelEn: "Delete Announcement",
+  },
+  change_password: {
+    icon: KeyRound,
+    color: "text-indigo-500",
+    bgColor: "bg-indigo-500/10",
+    labelAr: "تغيير كلمة مرور",
+    labelEn: "Password Change",
   },
   other: {
     icon: ShieldAlert,
@@ -286,7 +294,15 @@ const AuditLog = ({ courses = [], categories = [], onUpdate }: AuditLogProps) =>
   };
 
   const filteredByType =
-    filter === "all" ? logs : logs.filter((l) => l.action_type === filter);
+    filter === "all"
+      ? logs
+      : filter === "upload"
+        ? logs.filter((l) => l.action_type === "upload" || l.action_type === "bulk_upload")
+        : filter === "announcement"
+          ? logs.filter((l) => l.action_type === "add_announcement" || l.action_type === "delete_announcement")
+          : filter === "add_link"
+            ? logs.filter((l) => l.action_type === "add_link" || l.action_type === "delete_link")
+            : logs.filter((l) => l.action_type === filter);
   
   const filteredLogs = yearFilter === "all" 
     ? filteredByType 
@@ -307,7 +323,9 @@ const AuditLog = ({ courses = [], categories = [], onUpdate }: AuditLogProps) =>
     { value: "edit", labelAr: "تعديل", labelEn: "Edit" },
     { value: "archive", labelAr: "أرشفة", labelEn: "Archive" },
     { value: "restore", labelAr: "استعادة", labelEn: "Restore" },
+    { value: "announcement", labelAr: "إعلانات", labelEn: "Announcements" },
     { value: "add_link", labelAr: "روابط", labelEn: "Links" },
+    { value: "change_password", labelAr: "كلمات المرور", labelEn: "Passwords" },
   ];
 
   const yearFilterOptions = [
@@ -316,7 +334,13 @@ const AuditLog = ({ courses = [], categories = [], onUpdate }: AuditLogProps) =>
     { value: "2", labelAr: "الصف الثاني", labelEn: "2nd Year" },
     { value: "3", labelAr: "الصف الثالث", labelEn: "3rd Year" },
     { value: "4", labelAr: "الصف الرابع", labelEn: "4th Year" },
+    { value: "2b", labelAr: "الثاني - بكالوريا", labelEn: "2nd Year - Bachelor" },
   ];
+
+  const editCourseObj = courses.find((c) => c.id === editCourseId);
+  const scopedEditCategories = editCourseObj
+    ? categoriesForDepartment(categories, editCourseObj.department_id ?? null, editCourseObj.academic_year ?? null)
+    : categories;
 
   if (!isOwner) {
     return (
@@ -609,7 +633,7 @@ const AuditLog = ({ courses = [], categories = [], onUpdate }: AuditLogProps) =>
                       className="w-full bg-secondary/50 border border-border/50 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
                     >
                       {courses.map(c => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
+                        <option key={c.id} value={c.id}>{c.code ? `[${c.code}] ` : ""}{translateCourseName(c.name, lang)}</option>
                       ))}
                     </select>
                   </div>
@@ -623,7 +647,7 @@ const AuditLog = ({ courses = [], categories = [], onUpdate }: AuditLogProps) =>
                       className="w-full bg-secondary/50 border border-border/50 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
                     >
                       <option value="">{lang === "ar" ? "بدون قسم" : "No Category"}</option>
-                      {categories.map(c => (
+                      {scopedEditCategories.map(c => (
                         <option key={c.id} value={c.id}>{lang === "ar" ? c.name_ar : c.name_en}</option>
                       ))}
                     </select>
@@ -660,20 +684,18 @@ const AuditLog = ({ courses = [], categories = [], onUpdate }: AuditLogProps) =>
                   </>
                 )}
 
-                {!editingMaterial.pdf_url && (
-                  <div className="space-y-1.5">
-                    <label className="text-sm font-medium">
-                      {lang === "ar" ? "رابط خارجي" : "External Link"}
-                    </label>
-                    <input
-                      type="url"
-                      value={editExternalLink}
-                      onChange={(e) => setEditExternalLink(e.target.value)}
-                      className="w-full bg-secondary/50 border border-border/50 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
-                      dir="ltr"
-                    />
-                  </div>
-                )}
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium">
+                    {lang === "ar" ? "رابط خارجي" : "External Link"}
+                  </label>
+                  <input
+                    type="url"
+                    value={editExternalLink}
+                    onChange={(e) => setEditExternalLink(e.target.value)}
+                    className="w-full bg-secondary/50 border border-border/50 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+                    dir="ltr"
+                  />
+                </div>
 
                 {editingMaterial.pdf_url && (
                   <div className="space-y-1.5">

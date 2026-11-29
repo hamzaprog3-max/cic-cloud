@@ -23,7 +23,11 @@ const ACADEMIC_YEARS = [
   { id: "2b", ar: "الصف الثاني - بكالوريا", en: "2nd Year - Bachelor" },
 ];
 
-const CategoryManager = () => {
+interface CategoryManagerProps {
+  onUpdate?: () => void;
+}
+
+const CategoryManager = ({ onUpdate }: CategoryManagerProps) => {
   const { t, lang } = useI18n();
   const [categories, setCategories] = useState<MaterialCategory[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -67,19 +71,24 @@ const CategoryManager = () => {
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nameAr || !nameEn) { toast.error(t("cat.fieldsRequired")); return; }
-    await db.addCategory({
-      name_ar: nameAr,
-      name_en: nameEn,
-      department_id: deptId === GLOBAL ? null : deptId,
-      academic_year: academicYear === GLOBAL ? null : academicYear,
-    });
-    await load();
-    setNameAr("");
-    setNameEn("");
-    setDeptId(GLOBAL);
-    setAcademicYear(GLOBAL);
-    toast.success(t("cat.added"));
+    if (!nameAr.trim() || !nameEn.trim()) { toast.error(t("cat.fieldsRequired")); return; }
+    try {
+      await db.addCategory({
+        name_ar: nameAr.trim(),
+        name_en: nameEn.trim(),
+        department_id: deptId === GLOBAL ? null : deptId,
+        academic_year: academicYear === GLOBAL ? null : academicYear,
+      });
+      await load();
+      onUpdate?.();
+      setNameAr("");
+      setNameEn("");
+      setDeptId(GLOBAL);
+      setAcademicYear(GLOBAL);
+      toast.success(t("cat.added"));
+    } catch (err: any) {
+      toast.error(err?.message || (lang === "ar" ? "فشل إضافة القسم" : "Failed to add category"));
+    }
   };
 
   const startEdit = (cat: MaterialCategory) => {
@@ -91,49 +100,62 @@ const CategoryManager = () => {
   };
 
   const saveEdit = async (id: string) => {
-    await db.updateCategory(id, {
-      name_ar: editNameAr,
-      name_en: editNameEn,
-      department_id: editDeptId === GLOBAL ? null : editDeptId,
-      academic_year: editAcademicYear === GLOBAL ? null : editAcademicYear,
-    });
-    await load();
-    setEditingId(null);
-    toast.success(t("cat.updated"));
+    if (!editNameAr.trim() || !editNameEn.trim()) { toast.error(t("cat.fieldsRequired")); return; }
+    try {
+      await db.updateCategory(id, {
+        name_ar: editNameAr.trim(),
+        name_en: editNameEn.trim(),
+        department_id: editDeptId === GLOBAL ? null : editDeptId,
+        academic_year: editAcademicYear === GLOBAL ? null : editAcademicYear,
+      });
+      await load();
+      onUpdate?.();
+      setEditingId(null);
+      toast.success(t("cat.updated"));
+    } catch (err: any) {
+      toast.error(err?.message || (lang === "ar" ? "فشل تحديث القسم" : "Failed to update category"));
+    }
+  };
+
+  const swapVisibleWithGlobal = async (indexA: number, indexB: number) => {
+    const itemA = visibleCategories[indexA];
+    const itemB = visibleCategories[indexB];
+    if (!itemA || !itemB) return;
+    const full = [...categories];
+    const posA = full.findIndex(c => c.id === itemA.id);
+    const posB = full.findIndex(c => c.id === itemB.id);
+    if (posA === -1 || posB === -1) return;
+    [full[posA], full[posB]] = [full[posB], full[posA]];
+    setCategories(full);
+    try {
+      await db.reorderCategories(full.map(c => c.id));
+      await load();
+      onUpdate?.();
+    } catch {
+      await load();
+      toast.error(lang === "ar" ? "فشل تغيير الترتيب" : "Failed to reorder");
+    }
   };
 
   const moveUp = async (index: number) => {
     if (index === 0) return;
-    const newCats = [...visibleCategories];
-    const temp = newCats[index - 1];
-    newCats[index - 1] = newCats[index];
-    newCats[index] = temp;
-    try {
-      await db.reorderCategories(newCats.map(c => c.id));
-      await load();
-    } catch {
-      toast.error(lang === "ar" ? "فشل تغيير الترتيب" : "Failed to reorder");
-    }
+    await swapVisibleWithGlobal(index, index - 1);
   };
 
   const moveDown = async (index: number) => {
     if (index === visibleCategories.length - 1) return;
-    const newCats = [...visibleCategories];
-    const temp = newCats[index + 1];
-    newCats[index + 1] = newCats[index];
-    newCats[index] = temp;
-    try {
-      await db.reorderCategories(newCats.map(c => c.id));
-      await load();
-    } catch {
-      toast.error(lang === "ar" ? "فشل تغيير الترتيب" : "Failed to reorder");
-    }
+    await swapVisibleWithGlobal(index, index + 1);
   };
 
   const handleDelete = async (id: string) => {
-    await db.deleteCategory(id);
-    await load();
-    toast.success(t("cat.deleted"));
+    try {
+      await db.deleteCategory(id);
+      await load();
+      onUpdate?.();
+      toast.success(t("cat.deleted"));
+    } catch (err: any) {
+      toast.error(err?.message || (lang === "ar" ? "فشل حذف القسم" : "Failed to delete category"));
+    }
   };
 
   return (

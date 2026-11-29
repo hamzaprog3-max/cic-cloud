@@ -10,6 +10,9 @@ const NotificationPrompt = () => {
   const { lang } = useI18n();
 
   useEffect(() => {
+    let cancelled = false;
+    let cleanupRef: (() => void) | null = null;
+
     const run = async () => {
       try {
         if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) return;
@@ -50,9 +53,11 @@ const NotificationPrompt = () => {
           }
         };
 
+        if (cancelled) return;
         const events = ["pointerdown", "touchstart", "keydown", "click"];
         const cleanup = () => events.forEach((ev) => window.removeEventListener(ev, askOnGesture));
         events.forEach((ev) => window.addEventListener(ev, askOnGesture, { once: true, passive: true }));
+        cleanupRef = cleanup;
       } catch (err) {
         console.warn("[Push] auto-prompt failed:", err);
       }
@@ -84,6 +89,10 @@ const NotificationPrompt = () => {
     };
 
     run();
+    return () => {
+      cancelled = true;
+      cleanupRef?.();
+    };
   }, [lang]);
 
   return null;

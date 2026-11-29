@@ -810,7 +810,9 @@ async function handleMpuComplete(request: Request, _url: URL, env: Env): Promise
 
 async function handleR2View(request: Request, url: URL, env: Env): Promise<Response> {
   const key = sanitizeKey(url.searchParams.get("key"), false);
-  if (!key) return jsonResponse({ error: "Missing or invalid key" }, 400, request);
+  if (!key || key.startsWith("_cache/") || key.startsWith("feedback/")) {
+    return jsonResponse({ error: "Missing or invalid key" }, 400, request);
+  }
 
   const isHead = request.method === "HEAD";
   const rangeHeader = request.headers.get("Range");
@@ -900,7 +902,7 @@ async function handleR2View(request: Request, url: URL, env: Env): Promise<Respo
 
 async function handleDownload(request: Request, url: URL, env: Env): Promise<Response> {
   const key = sanitizeKey(url.searchParams.get("key"), false);
-  if (!key) {
+  if (!key || key.startsWith("_cache/") || key.startsWith("feedback/")) {
     return jsonResponse({ error: "Missing or invalid key" }, 400, request);
   }
 
@@ -2040,6 +2042,13 @@ async function handleDbRequest(
   }
 }
 
+function hasPerm(claims: TokenClaims | null, ...perms: string[]): boolean {
+  if (!claims) return false;
+  if (claims.role === "owner") return true;
+  const userPerms = Array.isArray(claims.permissions) ? claims.permissions : [];
+  return perms.some((p) => userPerms.includes(p));
+}
+
 async function handleDbMutationOrPrivate(
   request: Request,
   url: URL,
@@ -2067,6 +2076,9 @@ async function handleDbMutationOrPrivate(
       }
       const claims = await verifyToken(request, env);
       if (!claims) return jsonResponse({ error: "غير مصرح — يرجى تسجيل الدخول" }, 401, request);
+      if (!hasPerm(claims, "manage_categories")) {
+        return jsonResponse({ error: "ليست لديك صلاحية إدارة الأقسام الداخلية" }, 403, request);
+      }
 
       if (method === "POST" && idParam === "reorder") {
         const body = (await request.json().catch(() => null)) as { orderedIds?: string[] } | null;
@@ -2116,6 +2128,8 @@ async function handleDbMutationOrPrivate(
       }
 
       if (method === "DELETE" && idParam) {
+        // Detach materials pointing to the deleted category so no dangling category_id remains
+        await env.DB.prepare("UPDATE materials SET category_id = NULL WHERE category_id = ?").bind(idParam).run();
         await env.DB.prepare("DELETE FROM material_categories WHERE id = ?").bind(idParam).run();
         return jsonResponse({ ok: true }, 200, request);
       }
@@ -2140,6 +2154,9 @@ async function handleDbMutationOrPrivate(
       if (!claims) return jsonResponse({ error: "غير مصرح — يرجى تسجيل الدخول" }, 401, request);
 
       if (method === "POST" && !idParam) {
+        if (!hasPerm(claims, "add_courses")) {
+          return jsonResponse({ error: "ليست لديك صلاحية إضافة مقررات" }, 403, request);
+        }
         const body = (await request.json().catch(() => null)) as any;
         if (!body?.name) return jsonResponse({ error: "اسم المقرر مطلوب" }, 400, request);
         const id = crypto.randomUUID();
@@ -2166,6 +2183,9 @@ async function handleDbMutationOrPrivate(
       }
 
       if (method === "PATCH" && idParam) {
+        if (!hasPerm(claims, "edit_content", "edit_materials")) {
+          return jsonResponse({ error: "ليست لديك صلاحية تعديل المقررات" }, 403, request);
+        }
         const body = (await request.json().catch(() => null)) as any;
         const fields: string[] = [];
         const vals: unknown[] = [];
@@ -2183,7 +2203,16 @@ async function handleDbMutationOrPrivate(
       }
 
       if (method === "DELETE" && idParam) {
-        await env.DB.prepare("DELETE FROM courses WHERE id = ?").bind(idParam).run();
+        if (!hasPerm(claims, "delete_materials")) {
+          return jsonResponse({ error: "ليست لديك صلاحية حذف المقررات" }, 403, request);
+        }
+        const now = new Date().toISOString();
+        await env.DB.batch([
+          env.DB.prepare("UPDATE materials SET deleted_at = ? WHERE course_id = ? AND deleted_at IS NULL").bind(now, idParam),
+          env.DB.prepare("DELETE FROM shared_department_courses WHERE course_id = ?").bind(idParam),
+          env.DB.prepare("DELETE FROM moderator_course_access WHERE course_id = ?").bind(idParam),
+          env.DB.prepare("DELETE FROM courses WHERE id = ?").bind(idParam),
+        ]);
         return jsonResponse({ ok: true }, 200, request);
       }
     }
@@ -2226,6 +2255,9 @@ async function handleDbMutationOrPrivate(
       if (!claims) return jsonResponse({ error: "غير مصرح — يرجى تسجيل الدخول" }, 401, request);
 
       if (method === "POST" && idParam === "reorder") {
+        if (!hasPerm(claims, "edit_content", "edit_materials")) {
+          return jsonResponse({ error: "ليست لديك صلاحية ترتيب المواد" }, 403, request);
+        }
         const body = (await request.json().catch(() => null)) as { orderedIds?: string[] } | null;
         const ids = body?.orderedIds || [];
         if (ids.length > 0) {
@@ -2238,13 +2270,23 @@ async function handleDbMutationOrPrivate(
       }
 
       if (method === "POST" && idParam && subAction === "restore") {
-        await env.DB.prepare("UPDATE materials SET deleted_at = NULL, archived = 0 WHERE id = ?")
+        if (claims.role !== "owner") {
+          return jsonResponse({ error: "صلاحية المالك مطلوبة لاستعادة المواد المحذوفة" }, 403, request);
+        }
+        const res = await env.DB.prepare("UPDATE materials SET deleted_at = NULL, archived = 0 WHERE id = ?")
           .bind(idParam)
           .run();
+        const changes = Number((res.meta as any)?.changes ?? 0);
+        if (changes === 0) {
+          return jsonResponse({ error: "المادة غير موجودة أو تم حذفها نهائياً" }, 404, request);
+        }
         return jsonResponse({ ok: true }, 200, request);
       }
 
       if (method === "POST" && !idParam) {
+        if (!hasPerm(claims, "add_courses", "add_pdf_existing", "strict_add_only")) {
+          return jsonResponse({ error: "ليست لديك صلاحية رفع مواد" }, 403, request);
+        }
         const body = (await request.json().catch(() => null)) as any;
         if (!body?.title || !body?.course_id) {
           return jsonResponse({ error: "العنوان والمقرر مطلوبان" }, 400, request);
@@ -2287,6 +2329,14 @@ async function handleDbMutationOrPrivate(
 
       if (method === "PATCH" && idParam) {
         const body = (await request.json().catch(() => null)) as any;
+        const bodyKeys = Object.keys(body || {});
+        const isArchiveOnly = bodyKeys.length === 1 && bodyKeys[0] === "archived";
+        const allowedToPatch = isArchiveOnly
+          ? hasPerm(claims, "delete_materials", "edit_content", "edit_materials")
+          : hasPerm(claims, "edit_content", "edit_materials");
+        if (!allowedToPatch) {
+          return jsonResponse({ error: "ليست لديك صلاحية تعديل المواد" }, 403, request);
+        }
         const fields: string[] = [];
         const vals: unknown[] = [];
         const boolKeys = new Set(["is_assignment", "is_list", "is_reference", "archived"]);
@@ -2310,6 +2360,9 @@ async function handleDbMutationOrPrivate(
       }
 
       if (method === "DELETE" && idParam) {
+        if (!hasPerm(claims, "delete_materials")) {
+          return jsonResponse({ error: "ليست لديك صلاحية حذف المواد" }, 403, request);
+        }
         await env.DB.prepare("UPDATE materials SET deleted_at = ? WHERE id = ?")
           .bind(new Date().toISOString(), idParam)
           .run();
@@ -2344,7 +2397,13 @@ async function handleDbMutationOrPrivate(
       if (!claims) return jsonResponse({ error: "غير مصرح" }, 401, request);
 
       if (method === "POST") {
+        if (!hasPerm(claims, "add_external_resources")) {
+          return jsonResponse({ error: "ليست لديك صلاحية إضافة روابط خارجية" }, 403, request);
+        }
         const body = (await request.json().catch(() => null)) as any;
+        if (!body?.title || !body?.url) {
+          return jsonResponse({ error: "العنوان والرابط مطلوبان" }, 400, request);
+        }
         const id = crypto.randomUUID();
         const now = new Date().toISOString();
         await env.DB.prepare(
@@ -2356,7 +2415,16 @@ async function handleDbMutationOrPrivate(
         return jsonResponse(created ? formatLink(created) : null, 201, request);
       }
       if (method === "DELETE" && idParam) {
-        await env.DB.prepare("DELETE FROM important_links WHERE id = ?").bind(idParam).run();
+        if (!hasPerm(claims, "delete_materials", "add_external_resources")) {
+          return jsonResponse({ error: "ليست لديك صلاحية حذف الروابط" }, 403, request);
+        }
+        const linkRow = await env.DB.prepare("SELECT is_persistent FROM important_links WHERE id = ?")
+          .bind(idParam)
+          .first<{ is_persistent: number }>();
+        if (linkRow?.is_persistent) {
+          return jsonResponse({ error: "لا يمكن حذف رابط أساسي مثبّت" }, 403, request);
+        }
+        await env.DB.prepare("DELETE FROM important_links WHERE id = ? AND is_persistent = 0").bind(idParam).run();
         return jsonResponse({ ok: true }, 200, request);
       }
     }
@@ -2374,6 +2442,9 @@ async function handleDbMutationOrPrivate(
       }
       const claims = await verifyToken(request, env);
       if (!claims) return jsonResponse({ error: "غير مصرح" }, 401, request);
+      if (!hasPerm(claims, "announcements")) {
+        return jsonResponse({ error: "ليست لديك صلاحية إدارة الإعلانات" }, 403, request);
+      }
 
       if (method === "POST") {
         const body = (await request.json().catch(() => null)) as any;
@@ -2434,6 +2505,13 @@ async function handleDbMutationOrPrivate(
         const created = await env.DB.prepare("SELECT * FROM notifications WHERE id = ?").bind(id).first();
         return jsonResponse(created, 201, request);
       }
+      if (method === "DELETE" && idParam) {
+        if (claims.role !== "owner") {
+          return jsonResponse({ error: "صلاحية المالك مطلوبة لحذف الإشعارات" }, 403, request);
+        }
+        await env.DB.prepare("DELETE FROM notifications WHERE id = ?").bind(idParam).run();
+        return jsonResponse({ ok: true }, 200, request);
+      }
     }
 
     // ---- NOTIFICATION TEMPLATES ----
@@ -2443,7 +2521,7 @@ async function handleDbMutationOrPrivate(
         return jsonResponse(results, 200, request);
       }
       const claims = await verifyToken(request, env);
-      if (!claims) return jsonResponse({ error: "غير مصرح" }, 401, request);
+      if (!claims || claims.role !== "owner") return jsonResponse({ error: "صلاحية المالك مطلوبة" }, 403, request);
 
       if (method === "PATCH" && idParam) {
         const body = (await request.json().catch(() => null)) as any;
@@ -2561,8 +2639,21 @@ async function handleDbMutationOrPrivate(
 
     // ---- MODERATOR COURSE ACCESS ----
     if (resource === "moderator-course-access") {
+      const claims = await verifyToken(request, env);
+      if (!claims) return jsonResponse({ error: "غير مصرح" }, 401, request);
+
       if (method === "GET") {
         const modId = url.searchParams.get("moderator_id");
+        if (claims.role !== "owner") {
+          // Moderators can only query their own assigned shared courses
+          const selfModId = claims.moderatorId || "";
+          const { results } = await env.DB.prepare(
+            "SELECT * FROM moderator_course_access WHERE moderator_id = ?"
+          )
+            .bind(selfModId)
+            .all();
+          return jsonResponse(results, 200, request);
+        }
         if (modId) {
           const { results } = await env.DB.prepare(
             "SELECT * FROM moderator_course_access WHERE moderator_id = ?"
@@ -2574,8 +2665,7 @@ async function handleDbMutationOrPrivate(
         const { results } = await env.DB.prepare("SELECT * FROM moderator_course_access").all();
         return jsonResponse(results, 200, request);
       }
-      const claims = await verifyToken(request, env);
-      if (!claims || claims.role !== "owner") return jsonResponse({ error: "غير مصرح" }, 403, request);
+      if (claims.role !== "owner") return jsonResponse({ error: "غير مصرح" }, 403, request);
 
       if (method === "POST" && !idParam) {
         const body = (await request.json().catch(() => null)) as any;
@@ -2634,6 +2724,9 @@ async function handleDbMutationOrPrivate(
       }
       const claims = await verifyToken(request, env);
       if (!claims) return jsonResponse({ error: "غير مصرح" }, 401, request);
+      if (!hasPerm(claims, "edit_content", "add_courses")) {
+        return jsonResponse({ error: "ليست لديك صلاحية مشاركة المقررات" }, 403, request);
+      }
 
       if (method === "PUT" && idParam === "by-dept" && subAction) {
         const body = (await request.json().catch(() => null)) as { courseIds?: string[] } | null;
@@ -2677,6 +2770,9 @@ async function handleDbMutationOrPrivate(
       if (!claims) return jsonResponse({ error: "غير مصرح" }, 401, request);
 
       if (method === "GET") {
+        if (claims.role !== "owner") {
+          return jsonResponse({ error: "صلاحية المالك مطلوبة لعرض سجل الإدارة" }, 403, request);
+        }
         const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") || "200")));
         const { results } = await env.DB.prepare(
           "SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ?"
@@ -2842,6 +2938,10 @@ self.addEventListener("activate", (event) => {
         }
       }
       if (request.method === "GET") {
+        const claims = await verifyToken(request, env);
+        if (!claims || claims.role !== "owner") {
+          return jsonResponse({ error: "صلاحية المالك مطلوبة" }, 403, request);
+        }
         try {
           const existing = await env.R2_BUCKET.get("feedback/all_feedback.json");
           if (existing) {

@@ -17,6 +17,7 @@ import {
 
 interface Props {
   courses: Course[];
+  allFilteredYearDeptCourses?: Course[];
   departments: Department[];
   deptFilter: string;
   semesterFilter?: string;
@@ -29,6 +30,7 @@ interface Props {
 
 const CourseManager = ({
   courses,
+  allFilteredYearDeptCourses,
   departments,
   deptFilter,
   semesterFilter,
@@ -63,12 +65,20 @@ const CourseManager = ({
   const [courseTargetDepts, setCourseTargetDepts] = useState<string[]>([]);
   const [editTargetDepts, setEditTargetDepts] = useState<string[]>([]);
 
-  // Update default courseSemester when the active semester filter changes
+  // Sync default department & semester with active top-level filters and async departments load
   useEffect(() => {
     if (semesterFilter && semesterFilter !== "all") {
       setCourseSemester(semesterFilter);
     }
   }, [semesterFilter]);
+
+  useEffect(() => {
+    if (deptFilter !== "all") {
+      setCourseDeptId(deptFilter);
+    } else if (!courseDeptId && departments.length > 0) {
+      setCourseDeptId(departments[0].id);
+    }
+  }, [deptFilter, departments]);
 
   // Shared courses state
   const [showSharePanel, setShowSharePanel] = useState(false);
@@ -166,20 +176,45 @@ const CourseManager = ({
   };
 
   const saveEdit = async (id: string) => {
-    await db.updateCourse(id, { name: editName, code: editCode, description: editDesc, notes: editNotes.trim() || null, academic_year: editYear, semester: editSemester });
-    await db.setTargetDepartmentsForCourse(id, editTargetDepts);
-    onUpdate();
-    setEditingId(null);
-    toast.success(t("courseMgr.allCourses"));
+    if (!editName.trim() || !editCode.trim()) {
+      toast.error(t("admin.titleAndCourseReq"));
+      return;
+    }
+    try {
+      await db.updateCourse(id, {
+        name: editName.trim(),
+        code: editCode.trim(),
+        description: editDesc,
+        notes: editNotes.trim() || null,
+        academic_year: editYear,
+        semester: editSemester,
+      });
+      await db.setTargetDepartmentsForCourse(id, editTargetDepts);
+      onUpdate();
+      setEditingId(null);
+      toast.success(lang === "ar" ? "تم تحديث المقرر بنجاح ✅" : "Course updated successfully ✅");
+      db.addAuditLog(`تعديل مقرر: ${editName.trim()}`, editCode.trim(), { action_type: "edit" }).catch(() => {});
+    } catch (err: any) {
+      toast.error(err?.message || (lang === "ar" ? "فشل تحديث المقرر" : "Failed to update course"));
+    }
   };
 
   const handleDeleteCourse = async (id: string) => {
-    await db.deleteCourse(id);
-    onUpdate();
-    toast.success(t("admin.materialDeleted"));
+    const target = courses.find(c => c.id === id);
+    try {
+      await db.deleteCourse(id);
+      onUpdate();
+      toast.success(lang === "ar" ? "تم حذف المقرر بنجاح ✅" : "Course deleted successfully ✅");
+      db.addAuditLog(`حذف مقرر: ${target?.name || id}`, target?.code || "", { action_type: "delete" }).catch(() => {});
+    } catch (err: any) {
+      toast.error(err?.message || (lang === "ar" ? "فشل حذف المقرر" : "Failed to delete course"));
+    }
   };
 
-  // Split courses by semester
+  // Split courses by semester (use pre-semester-filter list for accurate tab counts!)
+  const countPool = allFilteredYearDeptCourses || courses;
+  const sem1TabCount = countPool.filter(c => (c.semester || "2") === "1").length;
+  const sem2TabCount = countPool.filter(c => (c.semester || "2") === "2").length;
   const sem1Courses = courses.filter(c => (c.semester || "2") === "1");
   const sem2Courses = courses.filter(c => (c.semester || "2") === "2");
 
@@ -257,7 +292,7 @@ const CourseManager = ({
           <div>
             <div className="flex items-start justify-between mb-2">
               <div className="w-10 h-10 rounded-xl flex items-center justify-center text-sm font-bold shadow-sm" style={{ background: `hsl(${course.color} / 0.15)`, color: `hsl(${course.color})` }}>
-                {course.code.slice(0, 2)}
+                {(course.code || course.name || "C").slice(0, 2).toUpperCase()}
               </div>
               <div className="flex items-center gap-1">
                 {canEdit && (
@@ -317,7 +352,7 @@ const CourseManager = ({
               )}
             </div>
 
-            <h3 className="font-display font-semibold text-sm text-foreground">{course.name}</h3>
+            <h3 className="font-display font-semibold text-sm text-foreground">{translateCourseName(course.name, lang)}</h3>
             <p className="text-xs text-muted-foreground mt-0.5 font-mono">{course.code}</p>
             {course.description && <p className="text-xs text-muted-foreground/80 mt-1 line-clamp-2">{course.description}</p>}
             {course.notes && (
@@ -481,16 +516,16 @@ const CourseManager = ({
               <h2 className="font-display font-semibold text-lg">{t("courseMgr.allCourses")}</h2>
               <p className="text-xs text-muted-foreground">
                 {lang === "ar" 
-                  ? `إجمالي المقررات: ${courses.length} (الفصل الأول: ${sem1Courses.length} | الفصل الثاني: ${sem2Courses.length})` 
-                  : `Total courses: ${courses.length} (Sem 1: ${sem1Courses.length} | Sem 2: ${sem2Courses.length})`}
+                  ? `إجمالي المقررات: ${countPool.length} (الفصل الأول: ${sem1TabCount} | الفصل الثاني: ${sem2TabCount})` 
+                  : `Total courses: ${countPool.length} (Sem 1: ${sem1TabCount} | Sem 2: ${sem2TabCount})`}
               </p>
             </div>
             {onSemesterFilterChange && (
               <div className="flex items-center gap-1 bg-secondary/40 p-1 rounded-xl border border-border/40">
                 {[
-                  { id: "all", label: lang === "ar" ? `كل الفصول (${courses.length})` : `All (${courses.length})` },
-                  { id: "1", label: lang === "ar" ? `الفصل الأول (${sem1Courses.length})` : `Sem 1 (${sem1Courses.length})` },
-                  { id: "2", label: lang === "ar" ? `الفصل الثاني (${sem2Courses.length})` : `Sem 2 (${sem2Courses.length})` },
+                  { id: "all", label: lang === "ar" ? `كل الفصول (${countPool.length})` : `All (${countPool.length})` },
+                  { id: "1", label: lang === "ar" ? `الفصل الأول (${sem1TabCount})` : `Sem 1 (${sem1TabCount})` },
+                  { id: "2", label: lang === "ar" ? `الفصل الثاني (${sem2TabCount})` : `Sem 2 (${sem2TabCount})` },
                 ].map(tab => (
                   <button
                     key={tab.id}

@@ -37,35 +37,42 @@ const AnnouncementManager = () => {
 
   const handlePost = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!content || !expiresAt) {
+    if (!content.trim() || !expiresAt) {
       toast.error(lang === "ar" ? "الرجاء إدخال نص الإعلان وتاريخ الانتهاء" : "Please enter content and expiration date");
+      return;
+    }
+    const expiresDate = new Date(expiresAt);
+    if (isNaN(expiresDate.getTime()) || expiresDate.getTime() <= Date.now()) {
+      toast.error(lang === "ar" ? "تاريخ انتهاء الإعلان يجب أن يكون في المستقبل" : "Expiration date must be in the future");
       return;
     }
     setLoading(true);
 
     try {
-      const finalContent = isImportant ? `[URGENT] ${content}` : content;
+      const cleanContent = content.trim();
+      const finalContent = isImportant ? `[URGENT] ${cleanContent}` : cleanContent;
+      const cleanLink = link.trim() ? normalizeLink(link) : null;
       await db.addAnnouncement({ 
         content: finalContent, 
-        expires_at: new Date(expiresAt).toISOString(), 
-        link: link || null, 
+        expires_at: expiresDate.toISOString(), 
+        link: cleanLink, 
         target_year: targetYear === "all" ? null : targetYear, 
         target_dept: targetDept === "all" ? null : targetDept,
         color: isImportant ? null : color 
       });
-      await db.addAuditLog("إضافة إعلان", `${content.substring(0, 30)}...`, {
+      db.addAuditLog("إضافة إعلان", `${cleanContent.substring(0, 30)}...`, {
         action_type: "add_announcement",
-      });
+      }).catch(() => {});
 
-      // Send push notification with the same announcement text
+      // Send push notification matching the announcement's exact audience (year + department!)
       await db.addNotification({
         title: isImportant 
           ? (lang === "ar" ? "📢 إعلان هام!" : "📢 Important Announcement!") 
           : (lang === "ar" ? "📢 إعلان جديد" : "📢 New Announcement"),
-        message: content, // always use raw content (without [URGENT] prefix)
-        target_audience: "all",
+        message: cleanContent, // always use raw content (without [URGENT] prefix)
+        target_audience: targetDept === "all" ? "all" : targetDept,
         target_year: targetYear === "all" ? null : targetYear,
-        link: link || null,
+        link: cleanLink,
         sent_by: "system",
       });
 
@@ -75,6 +82,7 @@ const AnnouncementManager = () => {
       setExpiresAt("");
       setLink("");
       setTargetYear("all");
+      setTargetDept("all");
       setColor("#3b82f6");
       await loadAnnouncements();
     } catch (e) {
@@ -150,6 +158,7 @@ const AnnouncementManager = () => {
                   <SelectItem value="all">{lang === "ar" ? "كل الأقسام" : "All Departments"}</SelectItem>
                   <SelectItem value="cs">{lang === "ar" ? "علوم حاسب (CS)" : "CS"}</SelectItem>
                   <SelectItem value="ai_cyber">{lang === "ar" ? "ذكاء وسيبراني (AI/Cyber)" : "AI & Cyber"}</SelectItem>
+                  <SelectItem value="bachelor">{lang === "ar" ? "بكالوريا (Bachelor)" : "Bachelor"}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -202,27 +211,34 @@ const AnnouncementManager = () => {
             <p className="text-center py-12 text-muted-foreground">{lang === "ar" ? "لا توجد إعلانات نشطة" : "No active announcements"}</p>
           ) : (
             announcements.map((ann, i) => (
-              <motion.div key={ann.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }} className="glass-card rounded-xl p-5 flex justify-between items-start" style={{ borderLeft: ann.color && !ann.content.startsWith("[URGENT]") ? `4px solid ${ann.color}` : undefined }}>
-                <div className="flex-1">
+              <motion.div key={ann.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }} className="glass-card rounded-xl p-5 flex justify-between items-start" style={{ borderInlineStart: ann.color && !ann.content.startsWith("[URGENT]") ? `4px solid ${ann.color}` : undefined }}>
+                <div className="flex-1 min-w-0">
                   <p className={`text-sm font-medium mb-3 ${ann.content.startsWith("[URGENT]") ? "text-red-500" : ""}`} style={{ color: ann.color && !ann.content.startsWith("[URGENT]") ? ann.color : undefined }}>
                     {ann.content.replace("[URGENT] ", "")}
                   </p>
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground bg-secondary/30 w-fit px-2 py-1 rounded-md">
-                    <Clock className="w-3 h-3" />
-                    <span>{lang === "ar" ? "ينتهي في:" : "Expires:"} {safeFormatDate(ann.expires_at, "dd MMM yyyy - hh:mm a", { locale })}</span>
-                  </div>
-                  {ann.target_year && (
-                    <div className="text-xs mt-1 text-muted-foreground">
-                      {lang === "ar" ? "مخصص لـ:" : "Target:"} {lang === "ar" ? "الصف" : "Year"} {ann.target_year}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground bg-secondary/30 w-fit px-2 py-1 rounded-md">
+                      <Clock className="w-3 h-3" />
+                      <span>{lang === "ar" ? "ينتهي في:" : "Expires:"} {safeFormatDate(ann.expires_at, "dd MMM yyyy - hh:mm a", { locale })}</span>
                     </div>
-                  )}
-                  {ann.link && (
-                    <a href={normalizeLink(ann.link) || "#"} target="_blank" rel="noopener noreferrer" className="text-xs text-primary hover:underline mt-2 inline-block">
+                    {ann.target_year && (
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-secondary text-muted-foreground font-medium">
+                        {lang === "ar" ? "الصف" : "Year"} {ann.target_year}
+                      </span>
+                    )}
+                    {ann.target_dept && (
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium">
+                        {ann.target_dept === "cs" ? "CS" : ann.target_dept === "ai_cyber" ? "AI & Cyber" : ann.target_dept === "bachelor" ? "Bachelor" : ann.target_dept}
+                      </span>
+                    )}
+                  </div>
+                  {ann.link && normalizeLink(ann.link) && (
+                    <a href={normalizeLink(ann.link)!} target="_blank" rel="noopener noreferrer" className="text-xs text-primary hover:underline mt-2 inline-block break-all">
                       {ann.link}
                     </a>
                   )}
                 </div>
-                <button onClick={() => handleDelete(ann.id)} className="p-2 ml-4 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg transition-colors">
+                <button onClick={() => handleDelete(ann.id)} className="p-2 ms-4 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg transition-colors shrink-0">
                   <Trash2 className="w-4 h-4" />
                 </button>
               </motion.div>

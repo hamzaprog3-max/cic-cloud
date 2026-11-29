@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { playBackSfx, playClickSfx } from "@/hooks/use-sfx";
 import { slugify, findCourseBySlug } from "@/lib/utils";
 import { toR2ViewUrl } from "@/lib/r2";
+import { isOfflineCacheableUrl } from "@/lib/cloudinary";
 
 
 const CoursePage = () => {
@@ -22,7 +23,7 @@ const CoursePage = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const { data: courses = [] } = useQuery({ queryKey: ["courses"], queryFn: db.getCourses, initialData: fallbackCourses, initialDataUpdatedAt: 0 });
+  const { data: courses = [], isFetching: isFetchingCourses } = useQuery({ queryKey: ["courses"], queryFn: db.getCourses, initialData: fallbackCourses, initialDataUpdatedAt: 0 });
   
   const course = id
     ? courses.find(c => c.id === id)
@@ -43,8 +44,11 @@ const CoursePage = () => {
     initialDataUpdatedAt: 0,
   });
 
-  // Categories scoped to this course's department and academic year (unified + specific)
-  const categories = categoriesForDepartment(allCategories, course?.department_id ?? null, course?.academic_year ?? null);
+  // Categories scoped to this course's department and academic year (memoized for stable effect deps)
+  const categories = useMemo(
+    () => categoriesForDepartment(allCategories, course?.department_id ?? null, course?.academic_year ?? null),
+    [allCategories, course?.department_id, course?.academic_year]
+  );
 
   const activeCategoryBySlug = categories.find(c => slugify(c.name_en) === categorySlug || slugify(c.name_ar) === categorySlug);
   const activeCategoryIdRaw = activeCategoryBySlug?.id || searchParams.get("category") || null;
@@ -52,18 +56,19 @@ const CoursePage = () => {
   const activeCategory = activeCategoryIdRaw || defaultCategory;
 
   // Wrapper that keeps the URL in sync with the active tab
-  const setActiveCategoryId = (catId: string) => {
+  const setActiveCategoryId = (catId: string, preserveMaterial = false) => {
     const cat = categories.find(c => c.id === catId);
     if (yearId && semesterId && courseSlug && cat) {
-      // Use the new route structure
       const nextSlug = slugify(cat.name_en) || slugify(cat.name_ar) || cat.id;
-      navigate(`/${yearId}/${semesterId}/${courseSlug}/${nextSlug}`, { replace: true });
+      const qs = preserveMaterial && searchParams.get("material")
+        ? `?material=${encodeURIComponent(searchParams.get("material")!)}`
+        : "";
+      navigate(`/${yearId}/${semesterId}/${courseSlug}/${nextSlug}${qs}`, { replace: true });
     } else {
       setSearchParams(prev => {
         const next = new URLSearchParams(prev);
         next.set("category", catId);
-        // remove material highlight param when just switching tabs
-        next.delete("material");
+        if (!preserveMaterial) next.delete("material");
         return next;
       }, { replace: true });
     }
@@ -76,10 +81,18 @@ const CoursePage = () => {
 
   useEffect(() => {
     setSectionFilter("all");
-  }, [activeCategory]);
+    setGroupBySection(false);
+  }, [course?.id, activeCategory]);
+
+  const validCategoryIds = useMemo(() => new Set(categories.map(c => c.id)), [categories]);
+  const isDefaultCat = activeCategory === defaultCategory;
 
   const materials = allMaterials
-    .filter(m => !m.archived && m.category_id === activeCategory)
+    .filter(m => !m.archived && (
+      m.category_id === activeCategory ||
+      // Also surface any uncategorized material under the default category so it's never hidden!
+      (isDefaultCat && (!m.category_id || !validCategoryIds.has(m.category_id)))
+    ))
     .sort((a, b) => {
       if (a.is_reference && !b.is_reference) return -1;
       if (!a.is_reference && b.is_reference) return 1;
@@ -127,10 +140,10 @@ const CoursePage = () => {
   const BackArrow = lang === "ar" ? ArrowRight : ArrowLeft;
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
 
-  // Download all PDFs in current category as ZIP
+  // Download all files in current view as ZIP (respects active section filter & preserves real extensions)
   const handleDownloadAllZip = async () => {
-    const pdfMaterials = materials.filter(m => m.pdf_url);
-    if (pdfMaterials.length === 0) {
+    const downloadable = displayedMaterials.filter(m => m.pdf_url && isOfflineCacheableUrl(m.pdf_url));
+    if (downloadable.length === 0) {
       toast.error(t("material.noFiles"));
       return;
     }
@@ -144,28 +157,31 @@ const CoursePage = () => {
       const usedNames = new Set<string>();
       
       await Promise.all(
-        pdfMaterials.map(async (m) => {
+        downloadable.map(async (m) => {
           try {
             const res = await fetch(toR2ViewUrl(m.pdf_url!));
             if (!res.ok) return;
             const blob = await res.blob();
             
-            let baseName = m.title || m.pdf_display_name || "material";
-            if (baseName.toLowerCase().endsWith(".pdf")) {
-              baseName = baseName.slice(0, -4);
+            const urlExtMatch = m.pdf_url!.match(/\.([a-z0-9]{2,5})(\?.*)?$/i);
+            const nameExtMatch = (m.pdf_display_name || m.title || "").match(/\.([a-z0-9]{2,5})$/i);
+            const ext = urlExtMatch ? `.${urlExtMatch[1].toLowerCase()}` : (nameExtMatch ? `.${nameExtMatch[1].toLowerCase()}` : ".pdf");
+            let baseName = (m.title || m.pdf_display_name || "material").replace(/[\\/:*?"<>|]/g, "_").trim();
+            if (baseName.toLowerCase().endsWith(ext)) {
+              baseName = baseName.slice(0, -ext.length);
             }
             
-            let fileName = `${baseName}.pdf`;
+            let fileName = `${baseName}${ext}`;
             let counter = 1;
             while (usedNames.has(fileName)) {
-              fileName = `${baseName} (${counter}).pdf`;
+              fileName = `${baseName} (${counter})${ext}`;
               counter++;
             }
             usedNames.add(fileName);
 
             zip.file(fileName, blob);
             done++;
-            toast.loading(`${t("material.downloading")} (${done}/${pdfMaterials.length})`, { id: toastId });
+            toast.loading(`${t("material.downloading")} (${done}/${downloadable.length})`, { id: toastId });
           } catch {
             // skip failed files
           }
@@ -194,58 +210,59 @@ const CoursePage = () => {
     }
   };
 
-  // Handle shared material link: auto-select category and highlight material
+  // Handle shared material link: auto-select category, scroll smoothly, highlight, and preserve active category!
+  const sharedMaterialId = searchParams.get("material");
+  const sharedCategoryId = searchParams.get("category");
+
   useEffect(() => {
-    const sharedMaterialId = searchParams.get("material");
-    const sharedCategoryId = searchParams.get("category");
+    if (!sharedMaterialId || categories.length === 0) return;
 
-    if (sharedMaterialId && categories.length > 0) {
-      // Auto-select the category tab if provided
-      if (sharedCategoryId) {
-        setActiveCategoryId(sharedCategoryId);
-      }
-      // Set highlight
-      setHighlightedMaterialId(sharedMaterialId);
-
-      // Clean the URL params so refreshing doesn't re-highlight
-      const cleanUrlParams = () => {
-        const newParams = new URLSearchParams(searchParams);
-        if (newParams.has("material")) {
-          newParams.delete("material");
-          newParams.delete("category");
-          setSearchParams(newParams, { replace: true });
-        }
-      };
-
-      // Scroll to the material once it renders in the DOM
-      let attempts = 0;
-      const scrollInterval = setInterval(() => {
-        const el = document.getElementById(`material-${sharedMaterialId}`);
-        if (el) {
-          clearInterval(scrollInterval);
-          // Wait for framer-motion entrance animations to finish before scrolling
-          setTimeout(() => {
-            el.scrollIntoView({ behavior: "smooth", block: "center" });
-          }, 600);
-          cleanUrlParams();
-        } else if (attempts > 100) { // Try for 10 seconds (100 * 100ms)
-          clearInterval(scrollInterval);
-          cleanUrlParams();
-        }
-        attempts++;
-      }, 100);
-
-      // Clear highlight after 5 seconds
-      highlightTimeoutRef.current = setTimeout(() => {
-        setHighlightedMaterialId(null);
-      }, 5000);
-
-      return () => {
-        clearInterval(scrollInterval);
-        if (highlightTimeoutRef.current) clearTimeout(highlightTimeoutRef.current);
-      };
+    if (sharedCategoryId && sharedCategoryId !== activeCategory) {
+      setActiveCategoryId(sharedCategoryId, true);
     }
-  }, [categories, searchParams]);
+    setHighlightedMaterialId(sharedMaterialId);
+
+    const cleanMaterialParamOnly = () => {
+      setSearchParams(prev => {
+        if (!prev.has("material")) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete("material");
+        return next;
+      }, { replace: true });
+    };
+
+    let attempts = 0;
+    const scrollInterval = setInterval(() => {
+      const el = document.getElementById(`material-${sharedMaterialId}`);
+      if (el) {
+        clearInterval(scrollInterval);
+        setTimeout(() => {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 350);
+        cleanMaterialParamOnly();
+      } else if (attempts > 80) {
+        clearInterval(scrollInterval);
+        cleanMaterialParamOnly();
+      }
+      attempts++;
+    }, 100);
+
+    if (highlightTimeoutRef.current) clearTimeout(highlightTimeoutRef.current);
+    highlightTimeoutRef.current = setTimeout(() => {
+      setHighlightedMaterialId(null);
+    }, 6000);
+
+    return () => {
+      clearInterval(scrollInterval);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sharedMaterialId, sharedCategoryId, categories.length]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimeoutRef.current) clearTimeout(highlightTimeoutRef.current);
+    };
+  }, []);
 
   // ─── Share Category Link ───
   const handleShareCategory = async () => {
@@ -296,6 +313,13 @@ const CoursePage = () => {
   };
 
   if (!course) {
+    if (isFetchingCourses) {
+      return (
+        <div className="min-h-screen pt-24 flex items-center justify-center">
+          <div className="w-7 h-7 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+        </div>
+      );
+    }
     return (
       <div className="min-h-screen pt-24 flex items-center justify-center">
         <p className="text-muted-foreground">{t("course.notFound")}</p>
@@ -331,7 +355,9 @@ const CoursePage = () => {
           
           <div className="mt-4 flex flex-wrap gap-2">
             <BulkOfflineDownloadButton 
-              urls={allMaterials.flatMap(m => [m.pdf_url, m.video_url].filter(Boolean) as string[])}
+              urls={allMaterials
+                .filter(m => !m.archived)
+                .flatMap(m => [m.pdf_url, m.video_url].filter((u): u is string => Boolean(u && isOfflineCacheableUrl(u))))}
               label={{ ar: "حفظ المقرر أوفلاين", en: "Save Course Offline" }}
               variant="secondary"
             />
@@ -482,7 +508,7 @@ const CoursePage = () => {
                       </div>
                       <div className="space-y-3">
                         {secMats.map((m, i) => (
-                          <MaterialCard key={m.id} material={m} index={i} highlightedId={highlightedMaterialId} />
+                          <MaterialCard key={m.id} material={m} index={i} highlightedId={highlightedMaterialId} courses={courses} categories={categories} />
                         ))}
                       </div>
                     </div>
@@ -507,7 +533,7 @@ const CoursePage = () => {
                       </div>
                       <div className="space-y-3">
                         {commonMats.map((m, i) => (
-                          <MaterialCard key={m.id} material={m} index={i} highlightedId={highlightedMaterialId} />
+                          <MaterialCard key={m.id} material={m} index={i} highlightedId={highlightedMaterialId} courses={courses} categories={categories} />
                         ))}
                       </div>
                     </div>
@@ -515,7 +541,7 @@ const CoursePage = () => {
                 })()}
               </div>
             ) : (
-              displayedMaterials.map((m, i) => <MaterialCard key={m.id} material={m} index={i} highlightedId={highlightedMaterialId} />)
+              displayedMaterials.map((m, i) => <MaterialCard key={m.id} material={m} index={i} highlightedId={highlightedMaterialId} courses={courses} categories={categories} />)
             )}
           </motion.div>
         </AnimatePresence>

@@ -249,8 +249,6 @@ const AdminDashboard = () => {
     }
   }, [user.role, navigate]);
 
-  if (!user.role) return <div className="min-h-screen" />;
-
   const canAddMaterials = isOwner || auth.hasPermission("add_courses") || auth.hasPermission("add_pdf_existing") || auth.hasPermission("strict_add_only");
   const canDelete = isOwner || auth.hasPermission("delete_materials");
   const canEdit = isOwner || auth.hasPermission("edit_content") || auth.hasPermission("edit_materials");
@@ -259,19 +257,18 @@ const AdminDashboard = () => {
   const isPdfOnly = !isOwner && auth.hasPermission("add_pdf_existing") && !auth.hasPermission("add_courses");
   const canAddExtLinks = isOwner || auth.hasPermission("add_external_resources");
 
-  // Filter courses by department, year, and semester
-  const filteredCourses = courses.filter(c => {
-    const courseSem = c.semester || "2";
-    const matchesSemester = semesterFilter === "all" || courseSem === semesterFilter;
-    if (!matchesSemester) return false;
-
-    // If it's a moderator and the course is from a different department/year, it's a shared course
-    // which they should have access to IF it matches the semester filter
+  // Courses filtered by department & year (used for accurate semester tab counts in CourseManager)
+  const yearDeptCourses = courses.filter(c => {
     const isSharedCourseForMod = user.role === "moderator" && (c.department_id !== user.departmentId || c.academic_year !== user.academicYear);
     if (isSharedCourseForMod) return true;
-    
     return (deptFilter === "all" || c.department_id === deptFilter) &&
            (yearFilter === "all" || (c.academic_year || "1") === yearFilter);
+  });
+
+  // Filter courses by department, year, and semester
+  const filteredCourses = yearDeptCourses.filter(c => {
+    const courseSem = c.semester || "2";
+    return semesterFilter === "all" || courseSem === semesterFilter;
   });
 
   // Reset courseId if current filteredCourses no longer contains it
@@ -380,11 +377,15 @@ const AdminDashboard = () => {
         pdfUrl = pdfExternalUrl;
       }
 
+      const defaultLecturesCat =
+        uploadCategories.find(c => c.name_en.toLowerCase() === "lectures") || uploadCategories[0];
+      const effectiveCategoryId = categoryId || defaultLecturesCat?.id || null;
+
       const newMaterial = await db.addMaterial({
         title,
         course_id: courseId,
         type: "lecture",
-        category_id: categoryId || null,
+        category_id: effectiveCategoryId,
         pdf_url: pdfUrl,
         pdf_display_name: pdfDisplayName || null,
         video_url: finalVideoUrl,
@@ -416,12 +417,13 @@ const AdminDashboard = () => {
         action_type: "upload",
         related_material_id: newMaterial.id,
       }).catch(() => {});
-      const catName = categories.find(c => c.id === categoryId);
+      const catName = categories.find(c => c.id === effectiveCategoryId);
       const typeLabel = catName ? (lang === "ar" ? catName.name_ar : catName.name_en) : "";
 
       // Fetch templates
-      let titleTemplate = `تم رفع {type}: {title}`;
-      let messageTemplate = `في مقرر {courseName}`;
+      let titleTemplate = "";
+      let messageTemplate = "";
+      let usedCustomTemplate = false;
       
       try {
         const templates = await db.getNotificationTemplates();
@@ -431,9 +433,10 @@ const AdminDashboard = () => {
         }
         
         const template = templates.find(t => t.id === targetTemplateId);
-        if (template) {
+        if (template && template.title_template?.trim() && template.message_template?.trim()) {
           titleTemplate = template.title_template;
           messageTemplate = template.message_template;
+          usedCustomTemplate = true;
         }
       } catch (e) {
         console.error("Failed to fetch templates", e);
@@ -452,20 +455,20 @@ const AdminDashboard = () => {
         else if (courseDept.name_en === "Bachelor") targetAudience = "bachelor";
       }
 
-      // Replace variables
-      let notifTitle = titleTemplate
-        .replace(/{type}/g, typeLabel)
-        .replace(/{title}/g, cleanTitle)
-        .replace(/{courseName}/g, courseName);
-
-      let notifMessage = messageTemplate
-        .replace(/{type}/g, typeLabel)
-        .replace(/{title}/g, cleanTitle)
-        .replace(/{courseName}/g, courseName)
-        .replace(/{deadline}/g, deadline || "");
-
-      // If default template was used, make it even more helpful and personalized for this year
-      if (notifTitle.startsWith("تم رفع")) {
+      let notifTitle: string;
+      let notifMessage: string;
+      if (usedCustomTemplate) {
+        notifTitle = titleTemplate
+          .replace(/{type}/g, typeLabel)
+          .replace(/{title}/g, cleanTitle)
+          .replace(/{courseName}/g, courseName)
+          .replace(/{deadline}/g, deadline || "");
+        notifMessage = messageTemplate
+          .replace(/{type}/g, typeLabel)
+          .replace(/{title}/g, cleanTitle)
+          .replace(/{courseName}/g, courseName)
+          .replace(/{deadline}/g, deadline || "");
+      } else {
         notifTitle = `📚 طلاب ${yearName}: تم إضافة ${typeLabel || "ملف جديد"} في ${courseName}`;
         notifMessage = `تم رفع "${cleanTitle}" في مقرر ${courseName}. ادخل واطّلع على أحدث الملفات وحمّلها للمشاهدة بدون إنترنت!`;
       }
@@ -590,14 +593,16 @@ const AdminDashboard = () => {
     }).catch(() => {});
     
     // Fetch bulk template
-    let bulkTitleTemplate = `تم رفع {count} {type} جديدة`;
-    let bulkMessageTemplate = `في مقرر {courseName}`;
+    let bulkTitleTemplate = "";
+    let bulkMessageTemplate = "";
+    let usedCustomBulkTemplate = false;
     try {
       const templates = await db.getNotificationTemplates();
       const bulkTemplate = templates.find(t => t.id === "bulk_upload");
-      if (bulkTemplate) {
+      if (bulkTemplate && bulkTemplate.title_template?.trim() && bulkTemplate.message_template?.trim()) {
         bulkTitleTemplate = bulkTemplate.title_template;
         bulkMessageTemplate = bulkTemplate.message_template;
+        usedCustomBulkTemplate = true;
       }
     } catch (e) {
       console.error("Failed to fetch templates", e);
@@ -614,17 +619,18 @@ const AdminDashboard = () => {
       else if (courseDept.name_en === "Bachelor") targetAudienceBulk = "bachelor";
     }
 
-    let notifTitleBulk = bulkTitleTemplate
-      .replace(/{count}/g, successCount.toString())
-      .replace(/{type}/g, typeLabel)
-      .replace(/{courseName}/g, courseName);
-
-    let notifMessageBulk = bulkMessageTemplate
-      .replace(/{count}/g, successCount.toString())
-      .replace(/{type}/g, typeLabel)
-      .replace(/{courseName}/g, courseName);
-
-    if (notifTitleBulk.startsWith("تم رفع")) {
+    let notifTitleBulk: string;
+    let notifMessageBulk: string;
+    if (usedCustomBulkTemplate) {
+      notifTitleBulk = bulkTitleTemplate
+        .replace(/{count}/g, successCount.toString())
+        .replace(/{type}/g, typeLabel)
+        .replace(/{courseName}/g, courseName);
+      notifMessageBulk = bulkMessageTemplate
+        .replace(/{count}/g, successCount.toString())
+        .replace(/{type}/g, typeLabel)
+        .replace(/{courseName}/g, courseName);
+    } else {
       notifTitleBulk = `📚 طلاب ${yearName}: نزل ${successCount} ملفات جديدة في ${courseName}`;
       notifMessageBulk = `تم رفع ${successCount} ${typeLabel || "ملف"} في مقرر ${courseName}. ادخل واطّلع على أحدث الملفات وحمّلها للمشاهدة بدون إنترنت!`;
     }
@@ -715,6 +721,9 @@ const AdminDashboard = () => {
   };
 
   const handleLogout = () => { auth.logout(); navigate("/"); toast.success(t("admin.loggedOut")); };
+
+  // Safe early return AFTER all hooks to obey React Rules of Hooks
+  if (!user.role) return <div className="min-h-screen" />;
 
   return (
     <div className="min-h-screen pt-24 pb-12 px-4">
@@ -874,16 +883,14 @@ const AdminDashboard = () => {
                         })}
                       </SelectContent>
                     </Select>
-                    {!isPdfOnly && (
-                      <Select value={categoryId} onValueChange={setCategoryId}>
-                        <SelectTrigger className="bg-secondary/50"><SelectValue placeholder={t("admin.selectCategory")} /></SelectTrigger>
-                        <SelectContent>
-                          {uploadCategories.map(cat => (
-                            <SelectItem key={cat.id} value={cat.id}>{lang === "ar" ? cat.name_ar : cat.name_en}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
+                    <Select value={categoryId} onValueChange={setCategoryId}>
+                      <SelectTrigger className="bg-secondary/50"><SelectValue placeholder={t("admin.selectCategory")} /></SelectTrigger>
+                      <SelectContent>
+                        {uploadCategories.map(cat => (
+                          <SelectItem key={cat.id} value={cat.id}>{lang === "ar" ? cat.name_ar : cat.name_en}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
 
                     <div className="flex items-center gap-2 mt-2 mb-2">
                       <input
@@ -1247,7 +1254,8 @@ const AdminDashboard = () => {
 
         {activeSection === "courses" && (
           <CourseManager 
-            courses={filteredCourses} 
+            courses={filteredCourses}
+            allFilteredYearDeptCourses={yearDeptCourses}
             departments={departments} 
             deptFilter={deptFilter} 
             semesterFilter={semesterFilter}
@@ -1300,7 +1308,7 @@ const AdminDashboard = () => {
         {activeSection === "notifications" && <NotificationManager />}
         {activeSection === "notification_templates" && isOwner && <NotificationTemplateManager />}
         {activeSection === "announcements" && (isOwner || auth.hasPermission("announcements")) && <AnnouncementManager />}
-        {activeSection === "categories" && (isOwner || auth.hasPermission("manage_categories")) && <CategoryManager />}
+        {activeSection === "categories" && (isOwner || auth.hasPermission("manage_categories")) && <CategoryManager onUpdate={loadData} />}
         {activeSection === "schedules" && isOwner && <ScheduleManager />}
         {activeSection === "moderators" && isOwner && <ManageModerators departments={departments} />}
         {activeSection === "audit_logs" && isOwner && <AuditLog courses={courses} categories={categories} onUpdate={loadData} />}

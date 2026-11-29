@@ -644,6 +644,15 @@ export const db = {
   }) => {
     return await apiMutate<Notification>("/api/db/notifications", "POST", notif);
   },
+  deleteNotification: async (id: string) => {
+    await apiMutate(`/api/db/notifications/${encodeURIComponent(id)}`, "DELETE");
+  },
+  refreshPublicCache: async () => {
+    return await apiMutate<{ ok: boolean; updatedAt: string; materials: number; courses: number }>(
+      "/api/db/cache/refresh",
+      "POST"
+    );
+  },
 
   // Notification Templates
   getNotificationTemplates: async (): Promise<NotificationTemplate[]> => {
