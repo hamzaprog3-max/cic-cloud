@@ -128,8 +128,9 @@ const MaterialCard = ({
   const sharePointVideoUrl = useMemo(() => {
     if (material.video_url && isSharePointOrOneDriveUrl(material.video_url)) return material.video_url;
     if (safePdfUrl && isSharePointOrOneDriveUrl(safePdfUrl)) return safePdfUrl;
+    if (safeExternalLink && isSharePointOrOneDriveUrl(safeExternalLink)) return safeExternalLink;
     return null;
-  }, [material.video_url, safePdfUrl]);
+  }, [material.video_url, safePdfUrl, safeExternalLink]);
 
   // Don't duplicate pdf_url / external_link row if it IS the inline stream (YouTube/Cloudinary) or SharePoint recording
   const showPdfSection = Boolean(

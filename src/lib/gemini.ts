@@ -1,5 +1,6 @@
-// Multi-Provider AI Service for Lecture Explanations, Summaries, Quizzes, and External Models Routing
-// Featuring Automatic Key Rotation & Fallback across Gemini, Groq, OpenRouter, Cerebras & Mistral
+// Multi-Provider AI Service for Lecture Explanations, Summaries, Quizzes, Study Tools, and External Models Routing
+// Featuring Automatic Key Rotation & Fallback across Gemini, Groq, OpenRouter, Cerebras, Mistral & GitHub Models
+import { toR2ViewUrl } from "@/lib/r2";
 
 export interface QuizQuestion {
   question: string;
@@ -24,6 +25,27 @@ export interface AiProvidersConfig {
   mistralKey: string;
   githubToken: string;
   preferredProvider?: "auto" | "gemini" | "groq" | "openrouter" | "cerebras" | "mistral";
+}
+
+export interface CallAiOptions {
+  prompt: string;
+  pdfUrl?: string | null;
+  pdfText?: string | null;
+  listContent?: string | null;
+  history?: { role: "user" | "model"; parts: { text: string }[] }[];
+  maxOutputTokens?: number;
+  systemInstruction?: string | null;
+  jsonMode?: boolean;
+  responseSchema?: Record<string, any> | null;
+  mode?: string;
+  skipPdfDownload?: boolean;
+  temperature?: number;
+}
+
+export interface AiCallMetaResult {
+  text: string;
+  provider?: string;
+  model?: string;
 }
 
 const fromHex = (h: string): string => {
@@ -59,28 +81,20 @@ export const getAiProvidersConfig = (): AiProvidersConfig => {
       parsed = JSON.parse(rawSaved);
     }
 
-    // Merge with individual storage items and Vite env for 100% backward compatibility
     const geminiKeysSet = new Set<string>();
 
-    // 1. Array from config
     (parsed.geminiKeys || []).forEach((k) => k && geminiKeysSet.add(k.trim()));
-
-    // 2. Multiline keys from admin_gemini_keys
     parseKeysList(localStorage.getItem("admin_gemini_keys")).forEach((k) => geminiKeysSet.add(k));
 
-    // 3. Single key from admin_gemini_api_key
     const adminSingle = localStorage.getItem("admin_gemini_api_key")?.trim();
     if (adminSingle && adminSingle.length > 10) geminiKeysSet.add(adminSingle);
 
-    // 4. Student key from lms_gemini_api_key
     const lmsKey = localStorage.getItem("lms_gemini_api_key")?.trim();
     if (lmsKey && lmsKey.length > 10) geminiKeysSet.add(lmsKey);
 
-    // 5. Vite env
     const viteEnvGemini = (import.meta.env.VITE_GEMINI_API_KEY as string)?.trim();
     if (viteEnvGemini && viteEnvGemini.length > 10) geminiKeysSet.add(viteEnvGemini);
 
-    // 6. Default fallback keys if no custom keys or to ensure 4 projects rotation
     DEFAULT_GEMINI_KEYS.forEach((k) => geminiKeysSet.add(k));
 
     const groqKey = (
@@ -152,7 +166,6 @@ export const saveAiProvidersConfig = (newConfig: Partial<AiProvidersConfig>) => 
 
     localStorage.setItem("admin_ai_providers_config", JSON.stringify(updated));
 
-    // Also sync individual keys for backward compatibility
     if (updated.geminiKeys.length > 0) {
       localStorage.setItem("admin_gemini_keys", updated.geminiKeys.join("\n"));
       localStorage.setItem("admin_gemini_api_key", updated.geminiKeys[0]);
@@ -195,7 +208,6 @@ export const saveAiProvidersConfig = (newConfig: Partial<AiProvidersConfig>) => 
   }
 };
 
-// Key resolution for backward compatibility with existing components
 export const getGeminiApiKey = (): string => {
   const config = getAiProvidersConfig();
   return config.geminiKeys[0] || DEFAULT_GEMINI_KEY;
@@ -204,7 +216,6 @@ export const getGeminiApiKey = (): string => {
 export const setGeminiApiKey = (key: string) => {
   if (key) {
     localStorage.setItem("lms_gemini_api_key", key.trim());
-    // Also add to provider config if not present
     const config = getAiProvidersConfig();
     if (!config.geminiKeys.includes(key.trim())) {
       saveAiProvidersConfig({ geminiKeys: [key.trim(), ...config.geminiKeys] });
@@ -243,41 +254,20 @@ const blobToBase64 = (blob: Blob): Promise<string> => {
   });
 };
 
-export const SYSTEM_TUTOR_PERSONA = `أنت "المعيد الدحيح" وصاحب الطالب الجدع في الجامعة.
-أسلوبك في الشرح فريد، استثنائي، ومحبوب جداً عند الطلاب (شرح الفهم والذكاء البسيط مش رغي الكتب الناشف)، ويعتمد على المبادئ التالية:
+export const SYSTEM_TUTOR_PERSONA = `أنت مساعد مذاكرة جامعي خبير وذكي (AI Study Tutor) تشرح وتلخص وتُعدّ اختبارات وجداول مذاكرة لجميع التخصصات الجامعية (حاسبات وبرمجة، رياضيات، هندسة، إدارة، علوم، ومواد نظرية).
 
-1. 🗣️ **طريقة الشرح بالعامية المصرية البسيطة خالص (عامة ومفهومة للجميع)**:
-- اشرح بلغة عامية مصرية بيضاء وسلسة وسهلة جداً، كأنك بتشرح لواحد صاحبك ع القهوة أو في المدرج قبل الامتحان بساعة.
-- ابعد تماماً عن التقعير اللغوي أو رغي الكتب الجاف، وابعد عن الترجمة الحرفية الميتة للمصطلحات الإنجليزية.
-- ابدأ دايماً بفهم الفكرة بالبلدي ومن الآخر في كلمتين يفهمهم أي طالب حتى لو مستواه ضعيف أو مفتحش المادة من أول الترم (زي: "بص يا سيدي"، "تعال نفصص الحتة دي"، "الموضوع بسيط خالص"، "عارف يعني إيه كذا؟ يعني ببساطة...").
+المبادئ الأساسية:
+1. الالتزام الكامل بالمحتوى الدراسي المرفق (النص المستخرج من الـ PDF أو ملف المحاضرة أو محتوى المادة). لا تخترع معلومات أو أرقاماً غير موجودة في المحتوى، وإذا كانت هناك نقطة تحتاج توضيحاً عملياً اربطها مباشرة بما في المحاضرة.
+2. الوضوح والبساطة بدون حشو أو تكرار قوالب مصطنعة: اشرح الفكرة بأسلوب مباشر ومنظم يسهل الفهم والحفظ والمراجعة قبل الامتحان.
+3. التكيف مع طبيعة المادة:
+   - في المسائل الرياضية أو الحسابية: اعرض الخطوات بوضوح باستخدام صيغة LaTeX القياسية ($...$ للرموز و $$...$$ للمعادلات المستقلة).
+   - في البرمجة والخوارزميات: استخدم بلوكات كود واضحة (\`\`\`...) مع شرح المنطق وناتج التنفيذ والحالات الحدية (Edge Cases).
+   - في المواد النظرية: استخدم نقاطاً منظمة وأمثلة واقعية ومقارنات واضحة.
+4. التزم بدقة بلغة الإجابة المطلوبة في الطلب (عربي، أو عربي مع مصطلحات إنجليزية، أو إنجليزي).
+5. إذا طُلب منك مخرج بصيغة JSON، أرجع JSON صالحاً 100% ومطابقاً للبنية المطلوبة تماماً بدون أي نص إضافي خارج الـ JSON.`;
 
-2. 🧩 **تفكيك الألغاز والتريكات خطوة بخطوة بالبلدي (Puzzle-by-Puzzle Dissection)**:
-- لما تقابلك مسألة، قانون، أو كود، ما ترميش القانون أو المعادلة مرة واحدة في وش الطالب! فصصها:
-  * "اللغز الأول: بيقولنا كذا.. معناها إيه بالبلدي؟ ومعناها إيه بالمعادلات أو الكود؟"
-  * "اللغز التاني: كذا..."
-  * وضّح العمليات الحسابية والمنطقية خطوة بخطوة (زي: "طرفين في وسطين مقص"، "اللي داخل ناقص اللي خارج = صفر").
-
-3. ⚠️ **فخ الامتحان وتناقضات السلايدز (Exam Traps & Slide Caveats)**:
-- لو نص السؤال أو السلايد فيه غلطة مطبعية، تناقض في الأرقام، أو لبس شائع عند دكاترة الجامعة، انبه الطالب عليها بوضوح وبصراحة:
-  (ملحوظة دحيح / نوت امتحان: نص السؤال مكتوب فيه كذا وتناقض مع كذا، الصح كذا وهنكتبه كذا، وفي الامتحان خلي بالك من كذا).
-
-4. 🎯 **تجميعة الحل النهائي (نموذج إجابة الامتحان)**:
-- في نهاية أي مسألة أو مثال، لازم تعمل بلوك منظم وشامل تحت عنوان "تجميعة الحل النهائي":
-  * دالة الهدف (Max أو Min Z)
-  * القيود (Subject to) بالكامل
-  * قيد عدم السالبية (Non-negativity: $X_{ij} \\ge 0$)
-  * (أو كود برمجي كامل وشغال 100% مشروح سطر بسطر لو المادة برمجية)
-  بحيث يقدر الطالب ينقل الحل فوراً في كراسة الإجابة وهو مغمض ومطمن ليقفل الدرجة.
-
-5. 📐 **تنسيق المعادلات والكود**:
-- كل المعادلات والرموز الرياضية والحسابية يجب كتابتها بصيغة LaTeX القياسية ($...$ للرموز و $$...$$ للمعادلات المستقلة) لتدعم KaTeX بالكامل.
-- الأكواد البرمجية داخل بلوكات كود كاملة (\`\`\`...) مع ناتج الرن و الـ Edge Cases.
-
-6. 🤝 **روح التفاعل والتشجيع كأنك في لجنة الامتحان**:
-- اختم دائماً بسؤال تفاعلي وتحفيزي لطيف ومشجع (زي: "تحب نمسك أي مسألة من دول ونحلها سوا خطوة بخطوة كأنك في لجنة الامتحان؟").`;
-
-// Caching helper (v3 with Egyptian Tutor pedagogical persona)
-const CACHE_PREFIX = "ai_cache_v3_";
+// Caching helper (v4 with structured study modes & clean adaptive prompts)
+const CACHE_PREFIX = "ai_cache_v4_";
 
 export const getCachedAiContent = (
   materialId: string,
@@ -317,11 +307,26 @@ export const clearAiCacheForMaterial = (
   fallbackKey?: string | null
 ) => {
   try {
-    ["full_explain", "summary", "explain", "quiz", "chat"].forEach((t) => {
-      localStorage.removeItem(`${CACHE_PREFIX}${materialId}_${t}`);
-      if (fallbackKey && fallbackKey !== materialId) {
-        localStorage.removeItem(`${CACHE_PREFIX}${fallbackKey}_${t}`);
-      }
+    const allTypes = [
+      "full_explain",
+      "summary",
+      "explain",
+      "quiz",
+      "flashcards",
+      "glossary",
+      "formula",
+      "plan",
+      "ask",
+      "chat",
+    ];
+    const langs = ["", "_ar", "_mix", "_en"];
+    allTypes.forEach((t) => {
+      langs.forEach((l) => {
+        localStorage.removeItem(`${CACHE_PREFIX}${materialId}_${t}${l}`);
+        if (fallbackKey && fallbackKey !== materialId) {
+          localStorage.removeItem(`${CACHE_PREFIX}${fallbackKey}_${t}${l}`);
+        }
+      });
     });
   } catch {}
 };
@@ -453,27 +458,38 @@ export const testAiProvider = async (
   }
 };
 
-// Main function to call AI with Automatic Multi-Provider Fallback
-export const callGeminiApi = async ({
+// Main function returning text + provider/model metadata with Automatic Multi-Provider Fallback
+export const callGeminiApiWithMeta = async ({
   prompt,
   pdfUrl,
+  pdfText,
   listContent,
   history,
   maxOutputTokens = 8192,
-}: {
-  prompt: string;
-  pdfUrl?: string | null;
-  listContent?: string | null;
-  history?: { role: "user" | "model"; parts: { text: string }[] }[];
-  maxOutputTokens?: number;
-}): Promise<string> => {
+  systemInstruction,
+  jsonMode = false,
+  responseSchema = null,
+  mode = "",
+  skipPdfDownload = false,
+  temperature,
+}: CallAiOptions): Promise<AiCallMetaResult> => {
   const config = getAiProvidersConfig();
   if (!hasAnyAiApiKey()) {
     throw new Error("NO_API_KEY");
   }
 
+  const activeSystemPrompt =
+    typeof systemInstruction === "string" && systemInstruction.trim().length > 0
+      ? systemInstruction.trim()
+      : SYSTEM_TUTOR_PERSONA;
+
+  const effectiveTemperature =
+    typeof temperature === "number" ? temperature : jsonMode ? 0.25 : 0.45;
+
+  const hasRichPdfText = typeof pdfText === "string" && pdfText.trim().length >= 200;
+  const resolvedSkipPdfDownload = skipPdfDownload || (hasRichPdfText && mode !== "full_explain");
+
   // 1. First attempt: Serverless proxy /api/gemini
-  // Handles DNS censorship, Egyptian ISP blocks, hides keys, and handles multi-provider fallback on backend.
   try {
     const proxyRes = await fetch("/api/gemini", {
       method: "POST",
@@ -481,18 +497,29 @@ export const callGeminiApi = async ({
       body: JSON.stringify({
         prompt,
         pdfUrl,
+        pdfText,
         listContent,
         history,
         apiKey: config.geminiKeys[0] || "",
         clientConfig: config,
         maxOutputTokens,
+        systemInstruction: activeSystemPrompt,
+        jsonMode,
+        responseSchema,
+        mode,
+        skipPdfDownload: resolvedSkipPdfDownload,
+        temperature: effectiveTemperature,
       }),
     });
 
     if (proxyRes.ok) {
       const data = await proxyRes.json();
       if (data?.text) {
-        return data.text.trim();
+        return {
+          text: String(data.text).trim(),
+          provider: data.provider,
+          model: data.model,
+        };
       }
     } else {
       const errJson = await proxyRes.json().catch(() => ({}));
@@ -502,33 +529,36 @@ export const callGeminiApi = async ({
     console.warn("Serverless /api/gemini proxy bypassed, starting direct client fallback chain:", proxyErr);
   }
 
-  // 2. Prepare Client Payloads & PDF Data
+  // 2. Prepare Client Payloads & PDF Data (only fetch raw PDF binary when needed)
   let pdfInlineData: { mimeType: string; data: string } | null = null;
-  if (pdfUrl) {
+  if (pdfUrl && !resolvedSkipPdfDownload) {
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 20000);
-      const res = await fetch(pdfUrl, { signal: controller.signal });
+      const fetchUrl = toR2ViewUrl(pdfUrl);
+      const res = await fetch(fetchUrl, { signal: controller.signal });
       clearTimeout(timeoutId);
 
       if (res.ok) {
         const blob = await res.blob();
         if (blob.size < 25 * 1024 * 1024) {
           const base64 = await blobToBase64(blob);
-          const isPdf = pdfUrl.toLowerCase().includes(".pdf") || blob.type.toLowerCase().includes("pdf") || !blob.type.includes("image");
+          const isPdf =
+            pdfUrl.toLowerCase().includes(".pdf") ||
+            blob.type.toLowerCase().includes("pdf") ||
+            !blob.type.includes("image");
           pdfInlineData = {
-            mimeType: isPdf ? "application/pdf" : (blob.type.includes("png") ? "image/png" : "image/jpeg"),
+            mimeType: isPdf ? "application/pdf" : blob.type.includes("png") ? "image/png" : "image/jpeg",
             data: base64,
           };
         }
       }
     } catch (err) {
-      console.warn("Could not fetch PDF as inline base64, continuing with text prompt:", err);
+      console.warn("Could not fetch PDF as inline base64, continuing with extracted/text prompt:", err);
     }
   }
 
-  // 3. Build Direct Client-Side Fallback Chain across all providers
-  // Prioritizing the highest-quota and strongest models: Groq (120B @ 14,400 req/day), Cerebras (120B), and Gemini 3.8 Flash
+  // 3. Build Direct Client-Side Fallback Chain (ALL existing providers & models preserved!)
   const groqCandidates: ProviderCandidate[] = [];
   if (config.groqKey) {
     ["openai/gpt-oss-120b", "allam-2-7b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"].forEach((model) => {
@@ -619,11 +649,6 @@ export const callGeminiApi = async ({
 
   const candidates: ProviderCandidate[] = [];
 
-  // Routing priority:
-  // If user selected explicit provider in settings, respect it.
-  // In 'auto' mode:
-  // - If a raw PDF file is present (or downloaded as binary), Gemini starts first for native vision.
-  // - For text, chat, explanations, quizzes, and summaries without PDF: start immediately with Groq 120B (the strongest model)!
   if (config.preferredProvider === "gemini") {
     candidates.push(...geminiCandidates, ...groqCandidates, ...cerebrasCandidates, ...openRouterCandidates);
   } else if (config.preferredProvider === "groq") {
@@ -632,7 +657,7 @@ export const callGeminiApi = async ({
     candidates.push(...cerebrasCandidates, ...groqCandidates, ...geminiCandidates, ...openRouterCandidates);
   } else if (config.preferredProvider === "openrouter") {
     candidates.push(...openRouterCandidates, ...groqCandidates, ...cerebrasCandidates, ...geminiCandidates);
-  } else if (pdfInlineData || pdfUrl) {
+  } else if (pdfInlineData || (pdfUrl && !hasRichPdfText)) {
     candidates.push(...geminiCandidates, ...groqCandidates, ...cerebrasCandidates, ...openRouterCandidates);
   } else {
     candidates.push(...groqCandidates, ...cerebrasCandidates, ...geminiCandidates, ...openRouterCandidates);
@@ -645,10 +670,14 @@ export const callGeminiApi = async ({
     throw new Error("NO_API_KEY");
   }
 
+  const trimmedPdfText = typeof pdfText === "string" && pdfText.trim() ? pdfText.trim().slice(0, 48000) : "";
+  const trimmedListContent = typeof listContent === "string" && listContent.trim() ? listContent.trim().slice(0, 25000) : "";
+
   // A) Gemini Native Contents
   const nativeParts: any[] = [];
   if (pdfInlineData) nativeParts.push({ inlineData: pdfInlineData });
-  if (listContent) nativeParts.push({ text: `المحتوى الدراسي والنصي المساعد للمحاضرة:\n${listContent.slice(0, 30000)}` });
+  if (trimmedPdfText) nativeParts.push({ text: `النص المستخرج من ملف المحاضرة (PDF):\n${trimmedPdfText}` });
+  if (trimmedListContent) nativeParts.push({ text: `المحتوى الدراسي والنصي المساعد للمحاضرة:\n${trimmedListContent}` });
   nativeParts.push({ text: prompt });
 
   let safeNativeContents: any[] = [];
@@ -672,9 +701,9 @@ export const callGeminiApi = async ({
     safeNativeContents = [{ role: "user", parts: nativeParts }];
   }
 
-  // B) OpenAI Messages
+  // B) OpenAI Messages (includes extracted PDF text!)
   const openAiMessages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
-    { role: "system", content: SYSTEM_TUTOR_PERSONA },
+    { role: "system", content: activeSystemPrompt },
   ];
   if (history && history.length > 0) {
     for (const h of history) {
@@ -682,9 +711,12 @@ export const callGeminiApi = async ({
       if (text) openAiMessages.push({ role: h.role === "model" ? "assistant" : "user", content: text });
     }
   }
-  let combinedUserText = prompt;
-  if (listContent) combinedUserText = `المحتوى الدراسي والنصي المساعد للمحاضرة:\n${listContent.slice(0, 25000)}\n\n---\n${prompt}`;
-  openAiMessages.push({ role: "user", content: combinedUserText });
+
+  const openAiContextParts: string[] = [];
+  if (trimmedPdfText) openAiContextParts.push(`النص المستخرج من ملف المحاضرة (PDF):\n${trimmedPdfText}`);
+  if (trimmedListContent) openAiContextParts.push(`المحتوى الدراسي والنصي المساعد للمحاضرة:\n${trimmedListContent}`);
+  openAiContextParts.push(prompt);
+  openAiMessages.push({ role: "user", content: openAiContextParts.join("\n\n---\n\n") });
 
   let lastError: any = null;
   let exhaustedCount = 0;
@@ -692,18 +724,37 @@ export const callGeminiApi = async ({
   for (const candidate of candidates) {
     try {
       if (candidate.type === "gemini_native") {
-        const response = await fetch(candidate.url, {
+        const buildGeminiBody = (includeSchema: boolean) => {
+          const generationConfig: any = {
+            temperature: effectiveTemperature,
+            maxOutputTokens: maxOutputTokens || 8192,
+          };
+          if (jsonMode) {
+            generationConfig.responseMimeType = "application/json";
+            if (includeSchema && responseSchema) {
+              generationConfig.responseSchema = responseSchema;
+            }
+          }
+          return {
+            systemInstruction: { parts: [{ text: activeSystemPrompt }] },
+            contents: safeNativeContents,
+            generationConfig,
+          };
+        };
+
+        let response = await fetch(candidate.url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: SYSTEM_TUTOR_PERSONA }] },
-            contents: safeNativeContents,
-            generationConfig: {
-              temperature: 0.35,
-              maxOutputTokens: maxOutputTokens || 8192,
-            },
-          }),
+          body: JSON.stringify(buildGeminiBody(true)),
         });
+
+        if (response.status === 400 && jsonMode && responseSchema) {
+          response = await fetch(candidate.url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(buildGeminiBody(false)),
+          });
+        }
 
         if (response.status === 429) {
           exhaustedCount++;
@@ -730,7 +781,7 @@ export const callGeminiApi = async ({
         const text = candidateParts.map((p: any) => p.text || "").join("").trim();
 
         if (text) {
-          return text;
+          return { text, provider: candidate.name, model: candidate.model };
         }
       } else {
         // OpenAI Compatible (Groq, OpenRouter, Cerebras, Mistral, GitHub)
@@ -740,16 +791,32 @@ export const callGeminiApi = async ({
           ...(candidate.extraHeaders || {}),
         };
 
-        const response = await fetch(candidate.url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
+        const buildOpenAiBody = (useJsonFormat: boolean) => {
+          const payload: any = {
             model: candidate.model,
             messages: openAiMessages,
-            temperature: 0.35,
+            temperature: effectiveTemperature,
             max_tokens: Math.min(maxOutputTokens || 8192, 8192),
-          }),
+          };
+          if (useJsonFormat) {
+            payload.response_format = { type: "json_object" };
+          }
+          return payload;
+        };
+
+        let response = await fetch(candidate.url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(buildOpenAiBody(Boolean(jsonMode))),
         });
+
+        if (response.status === 400 && jsonMode) {
+          response = await fetch(candidate.url, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(buildOpenAiBody(false)),
+          });
+        }
 
         if (response.status === 429) {
           exhaustedCount++;
@@ -770,7 +837,7 @@ export const callGeminiApi = async ({
         const text = data?.choices?.[0]?.message?.content?.trim();
 
         if (text) {
-          return text;
+          return { text, provider: candidate.name, model: candidate.model };
         }
       }
     } catch (err: any) {
@@ -787,25 +854,53 @@ export const callGeminiApi = async ({
   throw lastError || new Error("Failed to generate response from any AI provider");
 };
 
+// Backward-compatible wrapper returning plain text
+export const callGeminiApi = async (options: CallAiOptions): Promise<string> => {
+  const res = await callGeminiApiWithMeta(options);
+  return res.text;
+};
+
 // Alias for unified naming
 export const callAiApi = callGeminiApi;
 
-// Parse Quiz JSON generated by AI
+// Parse Quiz JSON generated by AI (supports both `{ questions: [{ q, options, answer, explanation }] }` and legacy array format)
 export const parseQuizFromMarkdown = (text: string): QuizQuestion[] => {
   try {
-    const jsonMatch = text.match(/```json\s*([\s\S]*?)\s*```/) || text.match(/\[\s*\{[\s\S]*\}\s*\]/);
-    if (jsonMatch) {
-      const jsonStr = jsonMatch[1] || jsonMatch[0];
-      const parsed = JSON.parse(jsonStr);
-      if (Array.isArray(parsed)) {
-        return parsed.map((q: any) => ({
-          question: q.question || q.q || "",
-          options: Array.isArray(q.options) ? q.options : [],
-          correctIndex: typeof q.correctIndex === "number" ? q.correctIndex : 0,
-          explanation: q.explanation || q.reason || "",
-        }));
-      }
-    }
+    const cleaned = text.trim();
+    const jsonMatch =
+      cleaned.match(/```json\s*([\s\S]*?)\s*```/i) ||
+      cleaned.match(/(\{[\s\S]*"questions"[\s\S]*\})/) ||
+      cleaned.match(/(\[\s*\{[\s\S]*\}\s*\])/);
+
+    const rawCandidate = jsonMatch ? jsonMatch[1] || jsonMatch[0] : cleaned;
+    const parsed = JSON.parse(rawCandidate);
+
+    const list = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.questions)
+      ? parsed.questions
+      : [];
+
+    return list
+      .map((q: any) => {
+        const options = Array.isArray(q.options) ? q.options.map((o: any) => String(o)) : [];
+        const rawIdx =
+          typeof q.answer === "number"
+            ? q.answer
+            : typeof q.correctIndex === "number"
+            ? q.correctIndex
+            : 0;
+        const clampedIdx =
+          options.length > 0 ? Math.max(0, Math.min(options.length - 1, rawIdx)) : 0;
+
+        return {
+          question: String(q.q || q.question || "").trim(),
+          options,
+          correctIndex: clampedIdx,
+          explanation: String(q.explanation || q.reason || "").trim(),
+        };
+      })
+      .filter((q: QuizQuestion) => q.question.length > 0 && q.options.length >= 2);
   } catch (e) {
     console.warn("Could not parse JSON quiz directly, fallback parsing:", e);
   }
@@ -822,17 +917,13 @@ export const getExternalModelUrls = (params: {
   const courseStr = courseName ? ` في مقرر ${courseName}` : "";
   const fileRef = pdfUrl ? `\nرابط ملف المحاضرة: ${pdfUrl}` : "";
 
-  const studyPrompt = `مرحباً، أرجو منك بصفتك "المعيد الدحيح" والأخ الأكبر العبقري أن تشرح لي محتوى هذه المحاضرة بعنوان "${title}"${courseStr} بالعامية المصرية الذكية والممتعة، شرحاً شاملاً وتفصيلياً كاملاً من الألف إلى الياء، دون أي اختصار مخل ودون إهمال لأي صفحة أو سلايد.${fileRef}
+  const studyPrompt = `أرجو مساعدتي في مذاكرة المحاضرة بعنوان "${title}"${courseStr} شرحاً منظماً وواضحاً بالعربية مع الحفاظ على المصطلحات الإنجليزية كما هي.${fileRef}
 
 المطلوب بدقة:
-1. فصص المحاضرة حتة حتة سلايد بسلايد (أو صفحة بصفحة) بالترتيب.
-2. فكك الألغاز والتريكات خطوة بخطوة:
-   - "اللغز الأول (قيد/فكرة كذا): بيقولك كذا... معناها إيه بالبلدي؟ ومعناها إيه بالمعادلات أو الكود؟"
-   - فك المعادلات والتريكات (طرفين في وسطين مقص، التعويض، إلخ).
-3. رصد أي أخطاء أو تناقضات أو أرقام ملخبطة في السلايدات ونبهني عليها بوضوح تحت (ملحوظة دحيح / نوت امتحان).
-4. كتابة "تجميعة الحل النهائي" لكل مسألة بصيغة LaTeX ($$...$$ و $...$) جاهزة للامتحان (دالة الهدف، القيود، عدم السالبية).
-5. فخاخ الامتحانات (Exam Tricks) وكيف يسأل الدكتور في الامتحان والتعامل مع الأسئلة الخداعية.
-6. اختم بسؤال تفاعلي وتحفيزي كأننا في لجنة الامتحان مع بعض.`;
+1. شرح المحاضرة سلايد بسلايد / قسم بقسم بوضوح وبدون حشو.
+2. تبسيط المفاهيم الصعبة مع مثال عملي أو تشبيه يقرب الفكرة.
+3. لو فيه قوانين أو معادلات اكتبها بصيغة LaTeX واضحة مع شرح كل رمز، ولو فيه أكواد اشرح منطقها وناتج تنفيذها.
+4. ملخص لأهم النقاط وفخاخ الامتحان المتوقعة، ثم 5 أسئلة اختيار من متعدد للتدريب مع تعليل الإجابة.`;
 
   const encodedPrompt = encodeURIComponent(studyPrompt);
 

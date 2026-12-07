@@ -445,10 +445,10 @@ export const AiProvidersManagerModal: React.FC<Props> = ({
                 </Button>
               </div>
 
-              {testResults.openRouter && (
-                <div className={`p-2.5 rounded-lg text-xs flex items-center gap-2 ${testResults.openRouter.success ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-destructive/10 text-destructive border border-destructive/20"}`}>
-                  {testResults.openRouter.success ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
-                  <span>{testResults.openRouter.message}</span>
+              {testResults.openrouter && (
+                <div className={`p-2.5 rounded-lg text-xs flex items-center gap-2 ${testResults.openrouter.success ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-destructive/10 text-destructive border border-destructive/20"}`}>
+                  {testResults.openrouter.success ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
+                  <span>{testResults.openrouter.message}</span>
                 </div>
               )}
             </div>

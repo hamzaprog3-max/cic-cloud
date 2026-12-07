@@ -300,8 +300,8 @@ const VideoViewerModal = ({
               </h3>
               <p className="text-xs text-white/70 leading-relaxed">
                 {lang === "ar"
-                  ? "تسجيلات مايكروسوفت تيمز تتطلب تسجيل الدخول بحساب الأكاديمية (@sha.edu.eg) ولا يسمح SharePoint بتشغيلها داخل مشغل خارجي. اضغط الزر بالأسفل لفتح التسجيل مباشرة."
-                  : "Microsoft Teams recordings require your academy Microsoft account and cannot be embedded externally. Click below to watch directly."}
+                  ? "خوادم Microsoft SharePoint تمنع تضمين أو تحميل هذا التسجيل داخل مشغل خارجي (X-Frame-Options / Block Download). اضغط الزر بالأسفل لفتح التسجيل ومشاهدته مباشرة على SharePoint."
+                  : "Microsoft SharePoint blocks embedding or direct downloading of this recording outside SharePoint. Click below to watch directly on SharePoint."}
               </p>
               <Button asChild className="gap-2 rounded-full">
                 <a href={videoUrl} target="_blank" rel="noopener noreferrer">

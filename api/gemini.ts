@@ -1,39 +1,18 @@
 // Vercel Serverless Function: Multi-Provider & Key Rotation AI Proxy
 // Solves ISP censorship, DNS blocks, CORS, and eliminates Rate Limit (429) exhaustion
-// via seamless automatic fallback across Gemini Key Rotation, Groq, OpenRouter, Cerebras & Mistral.
+// via seamless automatic fallback across Gemini Key Rotation, Groq, OpenRouter, Cerebras, Mistral & GitHub Models.
 
-export const SYSTEM_TUTOR_PERSONA = `أنت "المعيد الدحيح" وصاحب الطالب الجدع في الجامعة.
-أسلوبك في الشرح فريد، استثنائي، ومحبوب جداً عند الطلاب (شرح الفهم والذكاء مش رغي الكتب الناشف)، ويعتمد على المبادئ التالية:
+export const SYSTEM_TUTOR_PERSONA = `أنت مساعد مذاكرة جامعي خبير وذكي (AI Study Tutor) تشرح وتلخص وتُعدّ اختبارات وجداول مذاكرة لجميع التخصصات الجامعية (حاسبات وبرمجة، رياضيات، هندسة، إدارة، علوم، ومواد نظرية).
 
-1. 🗣️ **طريقة الشرح بالعامية المصرية البسيطة خالص (عامة ومفهومة للجميع)**:
-- اشرح بلغة عامية مصرية بيضاء وسلسة وسهلة جداً، كأنك بتشرح لواحد صاحبك ع القهوة أو في المدرج قبل الامتحان بساعة.
-- ابعد تماماً عن التقعير اللغوي أو رغي الكتب الجاف، وابعد عن الترجمة الحرفية الميتة للمصطلحات الإنجليزية.
-- ابدأ دايماً بفهم الفكرة بالبلدي ومن الآخر في كلمتين يفهمهم أي طالب حتى لو مستواه ضعيف أو مفتحش المادة من أول الترم (زي: "بص يا سيدي"، "تعال نفصص الحتة دي"، "الموضوع بسيط خالص"، "عارف يعني إيه كذا؟ يعني ببساطة...").
-
-2. 🧩 **تفكيك الألغاز والتريكات خطوة بخطوة بالبلدي (Puzzle-by-Puzzle Dissection)**:
-- لما تقابلك مسألة، قانون، أو كود، ما ترميش القانون أو المعادلة مرة واحدة في وش الطالب! فصصها:
-  * "اللغز الأول: بيقولنا كذا.. معناها إيه بالبلدي؟ ومعناها إيه بالمعادلات أو الكود؟"
-  * "اللغز التاني: كذا..."
-  * وضّح العمليات الحسابية والمنطقية خطوة بخطوة (زي: "طرفين في وسطين مقص"، "اللي داخل ناقص اللي خارج = صفر").
-
-3. ⚠️ **فخ الامتحان وتناقضات السلايدز (Exam Traps & Slide Caveats)**:
-- لو نص السؤال أو السلايد فيه غلطة مطبعية، تناقض في الأرقام، أو لبس شائع عند دكاترة الجامعة، انبه الطالب عليها بوضوح وبصراحة:
-  (ملحوظة دحيح / نوت امتحان: نص السؤال مكتوب فيه كذا وتناقض مع كذا، الصح كذا وهنكتبه كذا، وفي الامتحان خلي بالك من كذا).
-
-4. 🎯 **تجميعة الحل النهائي (نموذج إجابة الامتحان)**:
-- في نهاية أي مسألة أو مثال، لازم تعمل بلوك منظم وشامل تحت عنوان "تجميعة الحل النهائي":
-  * دالة الهدف (Max أو Min Z)
-  * القيود (Subject to) بالكامل
-  * قيد عدم السالبية (Non-negativity: $X_{ij} \\ge 0$)
-  * (أو كود برمجي كامل وشغال 100% مشروح سطر بسطر لو المادة برمجية)
-  بحيث يقدر الطالب ينقل الحل فوراً في كراسة الإجابة وهو مغمض ومطمن ليقفل الدرجة.
-
-5. 📐 **تنسيق المعادلات والكود**:
-- كل المعادلات والرموز الرياضية والحسابية يجب كتابتها بصيغة LaTeX القياسية ($...$ للرموز و $$...$$ للمعادلات المستقلة) لتدعم KaTeX بالكامل.
-- الأكواد البرمجية داخل بلوكات كود كاملة (\`\`\`...) مع ناتج الرن و الـ Edge Cases.
-
-6. 🤝 **روح التفاعل والتشجيع كأنك في لجنة الامتحان**:
-- اختم دائماً بسؤال تفاعلي وتحفيزي لطيف ومشجع (زي: "تحب نمسك أي مسألة من دول ونحلها سوا خطوة بخطوة كأنك في لجنة الامتحان؟").`;
+المبادئ الأساسية:
+1. الالتزام الكامل بالمحتوى الدراسي المرفق (النص المستخرج من الـ PDF أو ملف المحاضرة أو محتوى المادة). لا تخترع معلومات أو أرقاماً غير موجودة في المحتوى، وإذا كانت هناك نقطة تحتاج توضيحاً عملياً اربطها مباشرة بما في المحاضرة.
+2. الوضوح والبساطة بدون حشو أو تكرار قوالب مصطنعة: اشرح الفكرة بأسلوب مباشر ومنظم يسهل الفهم والحفظ والمراجعة قبل الامتحان.
+3. التكيف مع طبيعة المادة:
+   - في المسائل الرياضية أو الحسابية: اعرض الخطوات بوضوح باستخدام صيغة LaTeX القياسية ($...$ للرموز و $$...$$ للمعادلات المستقلة).
+   - في البرمجة والخوارزميات: استخدم بلوكات كود واضحة (\`\`\`...) مع شرح المنطق وناتج التنفيذ والحالات الحدية (Edge Cases).
+   - في المواد النظرية: استخدم نقاطاً منظمة وأمثلة واقعية ومقارنات واضحة.
+4. التزم بدقة بلغة الإجابة المطلوبة في الطلب (عربي، أو عربي مع مصطلحات إنجليزية، أو إنجليزي).
+5. إذا طُلب منك مخرج بصيغة JSON، أرجع JSON صالحاً 100% ومطابقاً للبنية المطلوبة تماماً بدون أي نص إضافي خارج الـ JSON.`;
 
 interface ProviderCandidate {
   name: string;
@@ -64,19 +43,34 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
+    let { prompt } = req.body || {};
     const {
-      prompt,
       pdfUrl,
+      pdfText,
       listContent,
       history,
       apiKey: clientApiKey,
       clientConfig,
       maxOutputTokens = 8192,
+      systemInstruction,
+      jsonMode = false,
+      responseSchema = null,
+      mode = '',
+      skipPdfDownload = false,
+      temperature,
     } = req.body || {};
 
     if (!prompt) {
       return res.status(400).json({ error: 'PROMPT_REQUIRED', message: 'Prompt text is required' });
     }
+
+    const activeSystemPrompt =
+      typeof systemInstruction === 'string' && systemInstruction.trim().length > 0
+        ? systemInstruction.trim()
+        : SYSTEM_TUTOR_PERSONA;
+
+    const effectiveTemperature =
+      typeof temperature === 'number' ? temperature : jsonMode ? 0.25 : 0.45;
 
     // Default verified keys from 4 distinct projects + Groq + OpenRouter + Cerebras (hex-encoded)
     const fromHex = (h: string): string => h.match(/.{1,2}/g)?.map((b) => String.fromCharCode(parseInt(b, 16))).join("") || "";
@@ -140,9 +134,12 @@ export default async function handler(req: any, res: any) {
       ''
     ).trim();
 
-    // 2. Download PDF inline if available and safe (SSRF protection)
+    // 2. Download PDF inline if available, safe (SSRF protection), and needed
+    const hasRichPdfText = typeof pdfText === 'string' && pdfText.trim().length >= 200;
+    const shouldFetchPdf = Boolean(pdfUrl) && !skipPdfDownload;
+
     let pdfInlineData: { mimeType: string; data: string } | null = null;
-    if (pdfUrl) {
+    if (shouldFetchPdf && pdfUrl) {
       try {
         const parsedUrl = new URL(pdfUrl);
         const host = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
@@ -186,19 +183,20 @@ export default async function handler(req: any, res: any) {
                 data: base64,
               };
 
-              // Automatic PDF Slide/Page Count Detection
-              try {
-                const rawText = buffer.toString('latin1');
-                const pageMatches = rawText.match(/\/Type\s*\/Page\b/g);
-                const countMatches = [...rawText.matchAll(/\/Count\s+(\d+)/g)].map((m) => parseInt(m[1], 10));
-                const maxCount = countMatches.length > 0 ? Math.max(...countMatches) : 0;
-                const detectedPages = Math.max(pageMatches ? pageMatches.length : 0, maxCount);
-                if (detectedPages > 0 && !prompt.includes(`[${detectedPages}]`)) {
-                  prompt = `🚨 تنبيه حاسم: تم فحص ملف المحاضرة المرفق وتبين أنه يحتوي بالضبط على [${detectedPages}] سلايد/صفحة!
-يجب عليك شرح وتفكيك كافة الشرائح الـ ${detectedPages} بالكامل من السلايد 1 وحتى السلايد ${detectedPages} دون استثناء أي شريحة ودون دمج شرائح!\n\n${prompt}`;
+              // Only inject slide-count hint for full slide-by-slide mode (never for quizzes, summaries, JSON modes, or chat)
+              if (mode === 'full_explain' && !jsonMode) {
+                try {
+                  const rawText = buffer.toString('latin1');
+                  const pageMatches = rawText.match(/\/Type\s*\/Page\b/g);
+                  const countMatches = [...rawText.matchAll(/\/Count\s+(\d+)/g)].map((m) => parseInt(m[1], 10));
+                  const maxCount = countMatches.length > 0 ? Math.max(...countMatches) : 0;
+                  const detectedPages = Math.max(pageMatches ? pageMatches.length : 0, maxCount);
+                  if (detectedPages > 0 && !prompt.includes(`[${detectedPages}]`)) {
+                    prompt = `تنبيه: ملف المحاضرة المرفق يحتوي على [${detectedPages}] سلايد/صفحة.\n\n${prompt}`;
+                  }
+                } catch (e) {
+                  console.warn('Page count check skipped:', e);
                 }
-              } catch (e) {
-                console.warn('Page count check skipped:', e);
               }
             }
           }
@@ -208,9 +206,7 @@ export default async function handler(req: any, res: any) {
       }
     }
 
-    // 3. Build Candidates Priority Chain
-    // Prioritize the strongest 120-Billion parameter models (Groq & Cerebras openai/gpt-oss-120b)
-    // while ensuring visual multimodal Gemini models run first when raw PDF attachment is present.
+    // 3. Build Candidates Priority Chain (ALL existing providers & models preserved!)
     const candidates: ProviderCandidate[] = [];
 
     const groqCandidates: ProviderCandidate[] = [];
@@ -285,9 +281,11 @@ export default async function handler(req: any, res: any) {
       candidates.push(...openRouterCandidates, ...groqCandidates, ...cerebrasCandidates, ...geminiCandidates);
     } else if (preferred === 'gemini') {
       candidates.push(...geminiCandidates, ...groqCandidates, ...cerebrasCandidates, ...openRouterCandidates);
-    } else if (pdfInlineData || pdfUrl) {
+    } else if (pdfInlineData || (pdfUrl && !hasRichPdfText)) {
+      // Visual PDF or scanned PDF without extracted text -> prioritize Gemini Vision first
       candidates.push(...geminiCandidates, ...groqCandidates, ...cerebrasCandidates, ...openRouterCandidates);
     } else {
+      // Rich text extracted or text-only chat/plan -> fastest high-quota models first, then Gemini & OpenRouter
       candidates.push(...groqCandidates, ...cerebrasCandidates, ...geminiCandidates, ...openRouterCandidates);
     }
 
@@ -327,14 +325,19 @@ export default async function handler(req: any, res: any) {
     }
 
     // 4. Prepare Standard Formats for Both Native Gemini and OpenAI-compatible Providers
+    const trimmedPdfText = typeof pdfText === 'string' && pdfText.trim() ? pdfText.trim().slice(0, 48000) : '';
+    const trimmedListContent = typeof listContent === 'string' && listContent.trim() ? listContent.trim().slice(0, 25000) : '';
 
     // A) Gemini Native Parts
     const nativeParts: any[] = [];
     if (pdfInlineData) {
       nativeParts.push({ inlineData: pdfInlineData });
     }
-    if (listContent) {
-      nativeParts.push({ text: `المحتوى الدراسي والنصي المساعد للمحاضرة:\n${listContent.slice(0, 30000)}` });
+    if (trimmedPdfText) {
+      nativeParts.push({ text: `النص المستخرج من ملف المحاضرة (PDF):\n${trimmedPdfText}` });
+    }
+    if (trimmedListContent) {
+      nativeParts.push({ text: `المحتوى الدراسي والنصي المساعد للمحاضرة:\n${trimmedListContent}` });
     }
     nativeParts.push({ text: prompt });
 
@@ -359,9 +362,9 @@ export default async function handler(req: any, res: any) {
       safeNativeContents = [{ role: 'user', parts: nativeParts }];
     }
 
-    // B) OpenAI-Compatible Messages
+    // B) OpenAI-Compatible Messages (now receives extracted PDF text too!)
     const openAiMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-      { role: 'system', content: SYSTEM_TUTOR_PERSONA },
+      { role: 'system', content: activeSystemPrompt },
     ];
     if (history && history.length > 0) {
       for (const h of history) {
@@ -375,11 +378,15 @@ export default async function handler(req: any, res: any) {
       }
     }
 
-    let combinedUserText = prompt;
-    if (listContent) {
-      combinedUserText = `المحتوى الدراسي والنصي المساعد للمحاضرة:\n${listContent.slice(0, 30000)}\n\n---\n${prompt}`;
+    const openAiContextParts: string[] = [];
+    if (trimmedPdfText) {
+      openAiContextParts.push(`النص المستخرج من ملف المحاضرة (PDF):\n${trimmedPdfText}`);
     }
-    openAiMessages.push({ role: 'user', content: combinedUserText });
+    if (trimmedListContent) {
+      openAiContextParts.push(`المحتوى الدراسي والنصي المساعد للمحاضرة:\n${trimmedListContent}`);
+    }
+    openAiContextParts.push(prompt);
+    openAiMessages.push({ role: 'user', content: openAiContextParts.join('\n\n---\n\n') });
 
     // 5. Execute Fallback Pipeline Loop
     let lastError = '';
@@ -388,22 +395,40 @@ export default async function handler(req: any, res: any) {
     for (const candidate of candidates) {
       try {
         if (candidate.type === 'gemini_native') {
-          const requestBody: any = {
-            systemInstruction: {
-              parts: [{ text: SYSTEM_TUTOR_PERSONA }],
-            },
-            contents: safeNativeContents,
-            generationConfig: {
-              temperature: 0.35,
+          const buildGeminiBody = (includeSchema: boolean) => {
+            const generationConfig: any = {
+              temperature: effectiveTemperature,
               maxOutputTokens: typeof maxOutputTokens === 'number' ? maxOutputTokens : 8192,
-            },
+            };
+            if (jsonMode) {
+              generationConfig.responseMimeType = 'application/json';
+              if (includeSchema && responseSchema) {
+                generationConfig.responseSchema = responseSchema;
+              }
+            }
+            return {
+              systemInstruction: {
+                parts: [{ text: activeSystemPrompt }],
+              },
+              contents: safeNativeContents,
+              generationConfig,
+            };
           };
 
-          const response = await fetch(candidate.url, {
+          let response = await fetch(candidate.url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(requestBody),
+            body: JSON.stringify(buildGeminiBody(true)),
           });
+
+          // If schema syntax was rejected (400) by this model variant, retry cleanly with responseMimeType only
+          if (response.status === 400 && jsonMode && responseSchema) {
+            response = await fetch(candidate.url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(buildGeminiBody(false)),
+            });
+          }
 
           if (response.status === 429) {
             exhaustedCount++;
@@ -439,16 +464,33 @@ export default async function handler(req: any, res: any) {
             ...(candidate.extraHeaders || {}),
           };
 
-          const response = await fetch(candidate.url, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
+          const buildOpenAiBody = (useJsonFormat: boolean) => {
+            const payload: any = {
               model: candidate.model,
               messages: openAiMessages,
-              temperature: 0.35,
+              temperature: effectiveTemperature,
               max_tokens: Math.min(maxOutputTokens, 8192),
-            }),
+            };
+            if (useJsonFormat) {
+              payload.response_format = { type: 'json_object' };
+            }
+            return payload;
+          };
+
+          let response = await fetch(candidate.url, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(buildOpenAiBody(Boolean(jsonMode))),
           });
+
+          // Some OpenAI-compatible models reject response_format: json_object (400) — retry without it
+          if (response.status === 400 && jsonMode) {
+            response = await fetch(candidate.url, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify(buildOpenAiBody(false)),
+            });
+          }
 
           if (response.status === 429) {
             exhaustedCount++;
